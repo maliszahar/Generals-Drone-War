@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="uk">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="theme-color" content="#0d1316" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <title>GENERALS 3D RTS — Степовий Рубіж</title>
+    <script type="module" crossorigin src="./assets/index-GQjWxLJN.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-BRGof151.css">
+  </head>
+  <body>
+    <div id="viewport"></div>
+    <div id="selection-box"></div>
+
+    <!-- Top-center 360 Inspect mode banner (only while inspecting) -->
+    <div class="inspect-banner hidden" id="inspect-banner" style="display:none">
+      <span>🎥 Огляд 360°: <strong id="inspect-name">Верховна Рада</strong> — тягни мишею для оберту, колесо — зум</span>
+      <button class="top-btn" id="btn-inspect-exit">✕ Вийти [Esc]</button>
+    </div>
+
+    <!-- Top-center Building Placement mode banner (only while placing a building) -->
+    <div class="inspect-banner placement-banner hidden" id="placement-banner" style="display:none">
+      <span>🏗 Розміщення: <strong id="placement-name">Оборонний ДОТ</strong> — затисни ЛКМ і покрути мишею куди дивиться, відпусти щоб будувати • ПКМ — скасувати</span>
+      <button class="top-btn" id="btn-placement-cancel">✕ Скасувати</button>
+    </div>
+
+    <!-- Top-left 3-bar Hamburger Menu (Pause / Restart) -->
+    <div class="left-menu-wrap" id="left-menu-wrap">
+      <button class="hamburger-btn" id="btn-menu-toggle" title="Меню (Пауза / Рестарт)" aria-label="Меню">
+        <span></span><span></span><span></span>
+      </button>
+      <div class="left-menu-dropdown hidden" id="left-menu-dropdown" style="display:none">
+        <button class="menu-item-btn" id="btn-pause">⏸ Пауза</button>
+        <button class="menu-item-btn" id="btn-restart">↻ Рестарт</button>
+        <button class="menu-item-btn" id="btn-hide-all-ui">👁 Сховати все меню</button>
+      </div>
+    </div>
+
+    <!-- Top-right Treasury ($), Army, Sound, FPS (NO 'R', Pause/Restart moved to top-left menu!) -->
+    <div class="top-right-bar hidden" id="top-right-bar" style="display:none">
+      <div class="treasury-pill">
+        <span class="money-val-top" id="hud-money">$1 600</span>
+        <span class="income-val-top" id="hud-income">+$83/с</span>
+      </div>
+      <span class="army-pill-top" id="hud-army-count">Танків: 3 • Кранів: 1</span>
+      <button class="top-btn" id="btn-mute" title="Увімкнути/вимкнути звук">🔊 Звук</button>
+      <span class="fps-pill" id="hud-fps">60 FPS</span>
+    </div>
+
+    <!-- Bottom-Left / Center Context-Sensitive Selection Bar (COMPLETELY HIDDEN when nothing is selected!) -->
+    <div class="selection-dock hidden" id="selection-dock" style="display:none">
+      <!-- Selected unit / building info & orders -->
+      <div class="hud-block center-block">
+        <div class="sel-header">
+          <div class="sel-title" id="sel-title">Об’єкт</div>
+          <button class="sell-btn hidden" id="btn-sell-building" style="display:none" title="Продати будівлю (повернення 50% вартості)">$</button>
+        </div>
+        <div class="sel-subtitle" id="sel-subtitle"></div>
+        <div class="sel-hp-wrap" id="sel-hp-wrap">
+          <div class="sel-hp-fill" id="sel-hp-fill"></div>
+        </div>
+        <div class="order-buttons three-cols" id="order-buttons-row">
+          <button class="cmd-btn cmd-attack" id="btn-attack-move" disabled>⚔ Атака [A]</button>
+          <button class="cmd-btn" id="btn-stop" disabled>■ Стоп [X]</button>
+          <button class="cmd-btn cmd-inspect" id="btn-inspect" disabled>🎥 360° [F]</button>
+        </div>
+        <!-- Idea 5 (RPG-7): Warhead Switcher (only visible when RPG-7 Grenadier is selected!) -->
+        <button class="cmd-btn rpg-ammo-btn hidden" id="btn-rpg-ammo" style="display:none" title="Перемкнути тип боєприпасу РПГ-7">
+          💥 Боєприпас: ПГ-7В (Бронебійний) → ТБГ-7В
+        </button>
+        <!-- Ideas 4 & 5 (T-64BV): Kombat Guided Missile Switcher + Tucha 81mm Smoke Salvo! -->
+        <div class="order-buttons two-cols hidden" id="t64-abilities-row" style="display:none">
+          <button class="cmd-btn t64-ammo-btn" id="btn-t64-ammo" title="Перемкнути БПС 125мм / керовану ракету ПТКР «Комбат»">
+            💥 БПС 125мм → 🚀 Комбат
+          </button>
+          <button class="cmd-btn t64-smoke-btn" id="btn-t64-smoke" title="Залп 8× 81мм димових гранат «Туча» (+50% захисту на 7с)">
+            💨 Залп «Туча»
+          </button>
+        </div>
+      </div>
+
+      <!-- Mode A: War Factory selected -> 3 Armored Tank Cards (Crusader, T-64BV, T-64BM Bulat!) -->
+      <div class="hud-block crane-panel hidden" id="prod-mode-tank" style="display:none">
+        <div class="crane-cards-row">
+          <button class="bldg-card" id="btn-build-tank" data-tooltip="tank">
+            <div class="build-progress-bar" id="build-progress-bar"></div>
+            <img class="bldg-thumb" id="thumb-tank" alt="Танк «Хрестоносець»" />
+            <div class="bldg-card-name">Хрестоносець</div>
+            <div class="bldg-card-cost">$800 • 7с</div>
+            <div class="bldg-card-mini">♥ 450 • 💥 75</div>
+          </button>
+          <button class="bldg-card t64-card" id="btn-build-t64bv" data-tooltip="t64bv">
+            <div class="build-progress-bar" id="t64bv-progress-bar"></div>
+            <img class="bldg-thumb" id="thumb-t64bv" alt="ОБТ Т-64БВ ЗСУ" />
+            <div class="bldg-card-name">Т-64БВ ЗСУ</div>
+            <div class="bldg-card-cost">$850 • 6с</div>
+            <div class="bldg-card-mini">♥ 620 • 💥 105</div>
+          </button>
+          <button class="bldg-card bulat-card" id="btn-build-bulat" data-tooltip="bulat">
+            <div class="build-progress-bar" id="bulat-progress-bar"></div>
+            <img class="bldg-thumb" id="thumb-bulat" alt="Т-64БМ «Булат» ЗСУ" />
+            <div class="bldg-card-name">Булат (БМ)</div>
+            <div class="bldg-card-cost">$1 150 • 7.5с</div>
+            <div class="bldg-card-mini">♥ 820 • 💥 125</div>
+          </button>
+        </div>
+        <span class="build-queue-badge" id="build-queue-badge"></span>
+      </div>
+
+      <!-- Mode B: Verkhovna Rada selected -> ONLY KTA-18 Crane Card -->
+      <div class="hud-block prod-block hidden" id="prod-mode-rada" style="display:none">
+        <button class="unit-card-btn unit-card-crane" id="btn-build-crane" data-tooltip="crane">
+          <div class="build-progress-bar" id="crane-progress-bar"></div>
+          <img class="card-thumb" id="thumb-crane" alt="Автокран КТА-18" />
+          <div class="card-meta">
+            <div class="card-title">Автокран КТА-18</div>
+            <div class="card-sub">$600 • 6с</div>
+            <div class="card-stats-line">♥ 540 HP • Інженер</div>
+            <span class="build-queue-badge" id="crane-queue-badge"></span>
+          </div>
+        </button>
+      </div>
+
+      <!-- Mode D: ZSU Barracks selected -> 4 Infantry Cards (AKM, PKM, RPG-7, Javelin!) -->
+      <div class="hud-block crane-panel hidden" id="prod-mode-barracks" style="display:none">
+        <div class="crane-cards-row four-cards">
+          <button class="bldg-card" id="btn-build-akm" data-tooltip="akm">
+            <div class="build-progress-bar" id="akm-progress-bar"></div>
+            <img class="bldg-thumb" id="thumb-akm" alt="Штурмовик АКМ" />
+            <div class="bldg-card-name">АКМ</div>
+            <div class="bldg-card-cost">$120 • 3с</div>
+            <div class="bldg-card-mini">♥ 110 • 💥 16</div>
+          </button>
+          <button class="bldg-card" id="btn-build-pkm" data-tooltip="pkm">
+            <div class="build-progress-bar" id="pkm-progress-bar"></div>
+            <img class="bldg-thumb" id="thumb-pkm" alt="Кулеметник ПКМ" />
+            <div class="bldg-card-name">ПКМ</div>
+            <div class="bldg-card-cost">$200 • 4с</div>
+            <div class="bldg-card-mini">♥ 130 • 💥 14×</div>
+          </button>
+          <button class="bldg-card" id="btn-build-rpg7" data-tooltip="rpg7">
+            <div class="build-progress-bar" id="rpg7-progress-bar"></div>
+            <img class="bldg-thumb" id="thumb-rpg7" alt="Гранатометник РПГ-7" />
+            <div class="bldg-card-name">РПГ-7</div>
+            <div class="bldg-card-cost">$180 • 3.5с</div>
+            <div class="bldg-card-mini">♥ 120 • 💥 95</div>
+          </button>
+          <button class="bldg-card" id="btn-build-javelin" data-tooltip="javelin">
+            <div class="build-progress-bar" id="javelin-progress-bar"></div>
+            <img class="bldg-thumb" id="thumb-javelin" alt="Оператор Javelin" />
+            <div class="bldg-card-name">Javelin</div>
+            <div class="bldg-card-cost">$300 • 5с</div>
+            <div class="bldg-card-mini">♥ 140 • 💥 180</div>
+          </button>
+        </div>
+        <span class="build-queue-badge" id="javelin-queue-badge"></span>
+      </div>
+
+      <!-- Mode C: KTA-18 Crane selected -> 4 Building Cards (War Factory, Supply Center, Barracks, Pillbox!) -->
+      <div class="hud-block crane-panel hidden" id="prod-mode-crane" style="display:none">
+        <div class="crane-cards-row four-cards">
+          <button class="bldg-card" id="btn-place-wf" data-type="war_factory" data-tooltip="war_factory">
+            <img class="bldg-thumb" id="thumb-wf" alt="Завод бронетехніки" />
+            <div class="bldg-card-name">Завод</div>
+            <div class="bldg-card-cost">$1 200 • 10с</div>
+            <div class="bldg-card-mini">♥ 1650 HP</div>
+          </button>
+          <button class="bldg-card" id="btn-place-sc" data-type="supply_center" data-tooltip="supply_center">
+            <img class="bldg-thumb" id="thumb-sc" alt="Склад постачання" />
+            <div class="bldg-card-name">Склад</div>
+            <div class="bldg-card-cost">$900 • 8.5с</div>
+            <div class="bldg-card-mini">♥ 1350 • +$65/с</div>
+          </button>
+          <button class="bldg-card" id="btn-place-br" data-type="barracks" data-tooltip="barracks">
+            <img class="bldg-thumb" id="thumb-br" alt="Казарма ЗСУ" />
+            <div class="bldg-card-name">Казарма ЗСУ</div>
+            <div class="bldg-card-cost">$650 • 7с</div>
+            <div class="bldg-card-mini">♥ 1150 HP</div>
+          </button>
+          <button class="bldg-card" id="btn-place-pb" data-type="pillbox_bunker" data-tooltip="pillbox_bunker">
+            <img class="bldg-thumb" id="thumb-pb" alt="Оборонний ДОТ" />
+            <div class="bldg-card-name">Оборонний ДОТ</div>
+            <div class="bldg-card-cost">$500 • 6.5с</div>
+            <div class="bldg-card-mini">♥ 980 • 💥 34</div>
+          </button>
+        </div>
+        <div class="bldg-desc-box hidden" id="bldg-desc-box" style="display:none">
+          <div class="bldg-desc-head">
+            <strong id="bldg-desc-title"></strong>
+            <span id="bldg-desc-stats"></span>
+          </div>
+          <p id="bldg-desc-text"></p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Delayed Hover Tactical Tooltip (appears after ~420ms hover over unit/building card!) -->
+    <div class="hover-tooltip hidden" id="hover-tooltip" style="display:none">
+      <div class="tt-header">
+        <strong id="tt-title"></strong>
+        <span id="tt-cost-time"></span>
+      </div>
+      <div class="tt-weapon" id="tt-weapon"></div>
+      <div class="tt-combat" id="tt-combat"></div>
+      <div class="tt-eff tt-good" id="tt-good"></div>
+      <div class="tt-eff tt-weak" id="tt-weak"></div>
+    </div>
+
+    <!-- Bottom-Right Borderless Minimap (ONLY element visible on screen when nothing is selected!) -->
+    <div class="minimap-dock">
+      <canvas id="minimap-canvas" width="168" height="168"></canvas>
+    </div>
+
+    <!-- Sell Building Confirmation Modal -->
+    <div class="endgame-modal hidden" id="sell-modal" style="display:none">
+      <div class="endgame-card sell-card">
+        <h2 class="sell-modal-title">💰 ПРОДАТИ БУДІВЛЮ?</h2>
+        <p class="endgame-desc" id="sell-modal-desc"></p>
+        <p class="sell-warning hidden" id="sell-modal-warn" style="display:none">Увага: це ваша остання будівля — її продаж призведе до поразки!</p>
+        <div class="sell-actions">
+          <button class="restart-big-btn sell-confirm-btn" id="btn-sell-confirm">✓ Продати</button>
+          <button class="top-btn sell-cancel-btn" id="btn-sell-cancel">✕ Скасувати</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Victory / Defeat Modal -->
+    <div class="endgame-modal hidden" id="endgame-modal" style="display:none">
+      <div class="endgame-card">
+        <h2 class="endgame-title" id="endgame-title">ПЕРЕМОГА!</h2>
+        <p class="endgame-desc" id="endgame-desc"></p>
+        <div class="endgame-stats" id="endgame-stats"></div>
+        <button class="restart-big-btn" id="btn-endgame-restart">↻ Грати знову</button>
+      </div>
+    </div>
+
+    <!-- Loading Overlay -->
+    <div class="loading-overlay" id="loading-overlay">
+      <div class="spinner"></div>
+      <div class="loading-text" id="loading-text">Ініціалізація поля бою…</div>
+    </div>
+
+  </body>
+</html>

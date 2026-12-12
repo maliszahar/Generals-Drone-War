@@ -1,0 +1,10 @@
+{
+  "appId": "ua.rts.generals3d",
+  "appName": "Generals 3D RTS",
+  "webDir": "www",
+  "android": {
+    "backgroundColor": "#0d1316",
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false
+  }
+}
