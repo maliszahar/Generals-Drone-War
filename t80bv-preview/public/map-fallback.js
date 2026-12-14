@@ -1,0 +1,25 @@
+// Draw an independently working, lightweight 2D plan until 3D is confirmed.
+(() => {
+  const c=document.getElementById('fallback-scene'),ctx=c.getContext('2d'),note=document.getElementById('fallback-note'),button=document.getElementById('view-mode'),menu=document.getElementById('map-menu'),toggle=document.getElementById('menu-toggle');
+  menu.hidden=matchMedia('(max-width:680px)').matches;toggle.setAttribute('aria-expanded',String(!menu.hidden));toggle.onclick=()=>{menu.hidden=!menu.hidden;toggle.setAttribute('aria-expanded',String(!menu.hidden))};
+  const size=160*Math.sqrt(7),r=147,places=[{x:0,z:-r},{x:r*Math.sqrt(3)/2,z:r/2},{x:-r*Math.sqrt(3)/2,z:r/2}], colors=['#e9d58b','#aacfe0','#e8a995'];
+  let ready3d=false,prefer2d=true,zoom=1,cx=0,cz=0,w=0,h=0,last=null,drag=false;
+  let seed=76542;const rand=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296};
+  const noise=Array.from({length:750},()=>({x:(rand()-.5)*size,z:(rand()-.5)*size,r:1+rand()*8,a:rand()}));
+  function draw(){const ratio=Math.min(devicePixelRatio||1,1.5);w=innerWidth;h=innerHeight;c.width=Math.round(w*ratio);c.height=Math.round(h*ratio);ctx.setTransform(ratio,0,0,ratio,0,0);ctx.fillStyle='#18251d';ctx.fillRect(0,0,w,h);const scale=Math.min(w,h)*.9/size*zoom;
+    ctx.save();ctx.translate(w/2,h/2);ctx.scale(scale,scale);ctx.translate(-cx,-cz);ctx.shadowColor='#0008';ctx.shadowBlur=10/scale;ctx.fillStyle='#79846a';ctx.fillRect(-size/2,-size/2,size,size);ctx.shadowBlur=0;ctx.save();ctx.beginPath();ctx.rect(-size/2,-size/2,size,size);ctx.clip();
+    for(const p of noise){ctx.fillStyle=p.a>.5?'rgba(210,200,145,.10)':'rgba(40,70,42,.12)';ctx.beginPath();ctx.ellipse(p.x,p.z,p.r*1.8,p.r,.5,0,Math.PI*2);ctx.fill()}
+    for(const p of places){ctx.lineCap='round';ctx.strokeStyle='#6d6b51';ctx.lineWidth=11;ctx.beginPath();ctx.moveTo(p.x,p.z);ctx.quadraticCurveTo(p.x*.65+p.z*.1,p.z*.65-p.x*.1,0,0);ctx.stroke();ctx.strokeStyle='#b0a27e';ctx.lineWidth=7.5;ctx.stroke();ctx.fillStyle='rgba(199,182,137,.28)';ctx.beginPath();ctx.arc(p.x,p.z,27,0,Math.PI*2);ctx.fill()}
+    places.forEach((p,i)=>{const a=Math.atan2(-p.x,-p.z),ca=Math.cos(a),sa=Math.sin(a);ctx.save();ctx.translate(p.x,p.z);ctx.rotate(-a);const tiles=[[0,0,9,7],[18,8,13,8],[-19,4,8,7],[-7,19,9,7],[10,24,5,5]];tiles.forEach(([x,z,ww,hh],n)=>{ctx.fillStyle=n===0?'#c9c2a0':'#a5a990';ctx.strokeStyle='#47554a';ctx.lineWidth=.8;ctx.fillRect(x-ww/2,z-hh/2,ww,hh);ctx.strokeRect(x-ww/2,z-hh/2,ww,hh)});ctx.restore();ctx.beginPath();ctx.arc(p.x,p.z,31,0,Math.PI*2);ctx.lineWidth=.8;ctx.strokeStyle=colors[i];ctx.stroke();ctx.fillStyle='#19271e';ctx.fillRect(p.x-19,p.z-43,38,8);ctx.fillStyle=colors[i];ctx.font='bold 5px sans-serif';ctx.textAlign='center';ctx.fillText('БАЗА 0'+(i+1),p.x,p.z-37)});ctx.restore();ctx.restore();}
+  function mode2d(reason){document.body.classList.add('fallback-active');note.textContent=reason||'2D-ПЛАН КАРТИ';button.hidden=!ready3d;button.textContent='Перейти на 3D';draw()}
+  function mode3d(){document.body.classList.remove('fallback-active');button.hidden=false;button.textContent='Перейти на 2D'}
+  window.__map3dReady=()=>{ready3d=true;if(!prefer2d)mode3d();else{button.hidden=false;button.textContent='Перейти на 3D';note.textContent='2D-ПЛАН · 3D ДОСТУПНИЙ У МЕНЮ'}};
+  window.__map3dFailed=()=>{ready3d=false;document.getElementById('status').textContent='3D недоступний. Показано спрощений план карти.';mode2d('2D-ПЛАН · 3D НЕДОСТУПНИЙ НА ЦЬОМУ ПРИСТРОЇ')};
+  window.addEventListener('error',event=>{if(event.target===window||event.target?.tagName==='SCRIPT')window.__map3dFailed() },true);
+  window.addEventListener('unhandledrejection',()=>window.__map3dFailed());
+  setTimeout(()=>{if(!ready3d){note.textContent='2D-ПЛАН · ЯКЩО 3D НЕ ЗАВАНТАЖИВСЯ';draw()}},12000);
+  button.addEventListener('click',()=>{prefer2d=!document.body.classList.contains('fallback-active');if(prefer2d)mode2d('2D-ПЛАН КАРТИ');else if(ready3d)mode3d()});
+  document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>{if(!document.body.classList.contains('fallback-active'))return;let v=b.dataset.view;document.querySelectorAll('[data-view]').forEach(x=>x.classList.toggle('selected',x===b));if(v==='all'){cx=0;cz=0;zoom=1}else{let p=places[Number(v)];cx=p.x;cz=p.z;zoom=4}draw();if(innerWidth<=680){document.querySelector('#map-menu').hidden=true;document.querySelector('#menu-toggle').setAttribute('aria-expanded','false')}}));
+  c.addEventListener('wheel',e=>{e.preventDefault();zoom=Math.min(7,Math.max(.7,zoom*(e.deltaY<0?1.15:.87)));draw()},{passive:false});
+  c.addEventListener('pointerdown',e=>{last={x:e.clientX,y:e.clientY};drag=true;c.setPointerCapture(e.pointerId)});c.addEventListener('pointermove',e=>{if(!drag||!last)return;let s=Math.min(w,h)*.9/size*zoom;cx-=(e.clientX-last.x)/s;cz-=(e.clientY-last.y)/s;last={x:e.clientX,y:e.clientY};draw()});c.addEventListener('pointerup',()=>{drag=false;last=null});c.addEventListener('pointercancel',()=>{drag=false;last=null});window.addEventListener('resize',draw);draw();
+})();
