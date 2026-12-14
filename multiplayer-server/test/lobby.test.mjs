@@ -65,3 +65,18 @@ test('bad room inputs rejected without joining', async () => {
     a.ws.close();b.ws.close();
   } finally { await app.close(); }
 });
+
+test('optional password protects room, wrong or missing password does not join', async () => {
+  const app=createLobbyServer(); await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+  try {
+    const url=`ws://127.0.0.1:${app.server.address().port}/lobby`, a=await client(url), b=await client(url);
+    a.send({type:'create',name:'Host',password:'таємниця'}); const joined=await a.next('joined');
+    assert.ok(Array.isArray(joined.addresses));
+    const snapshot=await a.next('room'); assert.ok(!JSON.stringify(snapshot).includes('таємниця'));
+    b.send({type:'join',name:'Guest',code:joined.code}); assert.equal((await b.next('error')).code,'PASSWORD_REQUIRED');
+    b.send({type:'join',name:'Guest',code:joined.code,password:'wrong'}); assert.equal((await b.next('error')).code,'PASSWORD_REQUIRED');
+    b.send({type:'join',name:'Guest',code:joined.code,password:'таємниця'}); await b.next('joined');
+    assert.equal((await a.next('room', r=>r.players.length===2)).players.length,2);
+    a.ws.close(); b.ws.close();
+  } finally { await app.close(); }
+});

@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import { fileURLToPath } from 'node:url';
+import { networkInterfaces } from 'node:os';
 
 // Lobby foundation only: explicitly refuses starting a match until synchronization exists.
 export function createLobbyServer({ maxRooms = 128 } = {}) {
@@ -66,17 +67,21 @@ export function createLobbyServer({ maxRooms = 128 } = {}) {
       if (!name || [...name].length > 24 || /[\u0000-\u001f\u007f]/.test(name)) {
         error(ws, 'BAD_NAME', 'Ім’я має містити від 1 до 24 символів.'); return;
       }
+      const password = msg.password === undefined ? '' : msg.password;
+      if (typeof password !== 'string' || [...password].length > 64 || /[\u0000-\u001f\u007f]/.test(password)) { error(ws, 'BAD_PASSWORD', 'Пароль має містити не більше 64 символів.'); return; }
       let room;
       if (msg.type === 'create') {
         if (rooms.size >= maxRooms) { error(ws, 'CAPACITY', 'Забагато кімнат.'); return; }
-        const code = generateCode(); room = { code, host: ws.playerId, players: new Map() }; rooms.set(code, room);
+        const code = generateCode(); room = { code, host: ws.playerId, password, players: new Map() }; rooms.set(code, room);
       } else {
         const code = typeof msg.code === 'string' ? msg.code.trim().toUpperCase() : '';
         if (!/^[0-9A-F]{8}$/.test(code) || !(room = rooms.get(code))) { error(ws, 'NOT_FOUND', 'Кімнату не знайдено.'); return; }
         if (room.players.size >= 3) { error(ws, 'FULL', 'Кімната вже заповнена.'); return; }
+        if (room.password && password !== room.password) { error(ws, 'PASSWORD_REQUIRED', password ? 'Неправильний пароль кімнати.' : 'Для цієї кімнати потрібен пароль.'); return; }
       }
       ws.roomCode = room.code; room.players.set(ws.playerId, { id: ws.playerId, name, ws });
-      send(ws, { type: 'joined', id: ws.playerId, code: room.code }); publish(room);
+      const addresses = msg.type === 'create' ? [...new Set(Object.values(networkInterfaces()).flat().filter(info => info && info.family === 'IPv4' && !info.internal).map(info => info.address))] : undefined;
+      send(ws, { type: 'joined', id: ws.playerId, code: room.code, ...(addresses ? { addresses } : {}) }); publish(room);
     });
     ws.on('close', () => detach(ws));
     ws.on('error', () => {});
