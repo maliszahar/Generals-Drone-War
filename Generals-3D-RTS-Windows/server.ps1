@@ -41,6 +41,7 @@ try {
 
       $ext = [IO.Path]::GetExtension($full).ToLowerInvariant()
       $res.ContentType = if ($mime.ContainsKey($ext)) { $mime[$ext] } else { 'application/octet-stream' }
+      $res.Headers['Cache-Control'] = 'no-store'
       $bytes = [IO.File]::ReadAllBytes($full)
       $res.ContentLength64 = $bytes.Length
       $res.OutputStream.Write($bytes, 0, $bytes.Length)

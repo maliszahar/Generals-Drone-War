@@ -8,10 +8,14 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <title>GENERALS 3D RTS — Степовий Рубіж</title>
-    <script type="module" crossorigin src="./assets/index-GQjWxLJN.js"></script>
+    <script type="module" crossorigin src="./assets/index-GQjWxLJN.js?rev=20261214"></script>
     <link rel="stylesheet" crossorigin href="./assets/index-BRGof151.css">
-  </head>
+    <link rel="stylesheet" href="./assets/t80bv.css?rev=20261214">
+    <link rel="stylesheet" href="./assets/start-menu.css">
+  <script defer src="./assets/start-menu.js?rev=20261214"></script>
+</head>
   <body>
+    <div id="start-menu" aria-label="Головне меню"></div>
     <div id="viewport"></div>
     <div id="selection-box"></div>
 
@@ -39,15 +43,19 @@
       </div>
     </div>
 
-    <!-- Top-right Treasury ($), Army, Sound, FPS (NO 'R', Pause/Restart moved to top-left menu!) -->
+    <!-- Always-visible funds and compact information control -->
     <div class="top-right-bar hidden" id="top-right-bar" style="display:none">
-      <div class="treasury-pill">
-        <span class="money-val-top" id="hud-money">$1 600</span>
-        <span class="income-val-top" id="hud-income">+$83/с</span>
+      <div class="treasury-pill"><span class="money-val-top" id="hud-money">$2 500</span><span class="income-val-top" id="hud-income">+$20/с</span></div>
+      <div id="info-wrap" class="info-wrap">
+        <button id="btn-info" class="info-toggle" type="button" aria-label="Інформація про армію та будівлі" aria-expanded="false" aria-controls="info-panel">і</button>
+        <section id="info-panel" class="info-panel" aria-label="Інформація про базу" hidden>
+          <strong>ІНФОРМАЦІЯ ПРО БАЗУ</strong>
+          <h3>Будівлі</h3><p id="info-buildings">—</p>
+          <h3>Військо та техніка</h3><p id="info-units">—</p>
+          <p id="hud-army-count" class="info-summary">—</p><p id="info-queues" class="info-summary">У чергах: 0</p>
+          <div class="info-controls"><button class="top-btn" id="btn-mute" title="Увімкнути/вимкнути звук">🔊 Звук</button><span class="fps-pill" id="hud-fps">60 FPS</span></div>
+        </section>
       </div>
-      <span class="army-pill-top" id="hud-army-count">Танків: 3 • Кранів: 1</span>
-      <button class="top-btn" id="btn-mute" title="Увімкнути/вимкнути звук">🔊 Звук</button>
-      <span class="fps-pill" id="hud-fps">60 FPS</span>
     </div>
 
     <!-- Bottom-Left / Center Context-Sensitive Selection Bar (COMPLETELY HIDDEN when nothing is selected!) -->
@@ -67,6 +75,7 @@
           <button class="cmd-btn" id="btn-stop" disabled>■ Стоп [X]</button>
           <button class="cmd-btn cmd-inspect" id="btn-inspect" disabled>🎥 360° [F]</button>
         </div>
+        <button class="cmd-btn hidden" id="btn-bank-loan" style="display:none" title="Отримати $3000; наступний кредит через 5 хвилин ігрового часу. Повертати кошти не потрібно.">Взяти кредит +$3000</button>
         <!-- Idea 5 (RPG-7): Warhead Switcher (only visible when RPG-7 Grenadier is selected!) -->
         <button class="cmd-btn rpg-ammo-btn hidden" id="btn-rpg-ammo" style="display:none" title="Перемкнути тип боєприпасу РПГ-7">
           💥 Боєприпас: ПГ-7В (Бронебійний) → ТБГ-7В
@@ -76,6 +85,7 @@
           <button class="cmd-btn t64-ammo-btn" id="btn-t64-ammo" title="Перемкнути БПС 125мм / керовану ракету ПТКР «Комбат»">
             💥 БПС 125мм → 🚀 Комбат
           </button>
+          <button class="cmd-btn hidden" id="btn-t80-boost" style="display:none" title="+40% швидкості на 5 секунд, лише на відкритій рівній місцевості. Перезарядка 25 секунд.">⚡ Стрімкий прорив</button>
           <button class="cmd-btn t64-smoke-btn" id="btn-t64-smoke" title="Залп 8× 81мм димових гранат «Туча» (+50% захисту на 7с)">
             💨 Залп «Туча»
           </button>
@@ -85,21 +95,22 @@
       <!-- Mode A: War Factory selected -> 3 Armored Tank Cards (Crusader, T-64BV, T-64BM Bulat!) -->
       <div class="hud-block crane-panel hidden" id="prod-mode-tank" style="display:none">
         <div class="crane-cards-row">
-          <button class="bldg-card" id="btn-build-tank" data-tooltip="tank">
-            <div class="build-progress-bar" id="build-progress-bar"></div>
-            <img class="bldg-thumb" id="thumb-tank" alt="Танк «Хрестоносець»" />
-            <div class="bldg-card-name">Хрестоносець</div>
-            <div class="bldg-card-cost">$800 • 7с</div>
-            <div class="bldg-card-mini">♥ 450 • 💥 75</div>
-          </button>
-          <button class="bldg-card t64-card" id="btn-build-t64bv" data-tooltip="t64bv">
+
+          <button class="bldg-card t64-card" id="btn-build-t64bv" data-tooltip="t64l0">
             <div class="build-progress-bar" id="t64bv-progress-bar"></div>
             <img class="bldg-thumb" id="thumb-t64bv" alt="ОБТ Т-64БВ ЗСУ" />
             <div class="bldg-card-name">Т-64БВ ЗСУ</div>
             <div class="bldg-card-cost">$850 • 6с</div>
             <div class="bldg-card-mini">♥ 620 • 💥 105</div>
           </button>
-          <button class="bldg-card bulat-card" id="btn-build-bulat" data-tooltip="bulat">
+          <button class="bldg-card t64-card" id="btn-build-t80bv" data-tooltip="t80bv">
+            <div class="build-progress-bar" id="t80bv-progress-bar"></div>
+            <img class="bldg-thumb" id="thumb-t80bv" alt="Т-80БВ прототип" />
+            <div class="bldg-card-name">Т-80БВ*</div>
+            <div class="bldg-card-cost">$1 000 • 7с</div>
+            <div class="bldg-card-mini">♥ 620 • 💥 105</div>
+          </button>
+          <button class="bldg-card bulat-card" id="btn-build-bulat" data-tooltip="bulat" hidden style="display:none">
             <div class="build-progress-bar" id="bulat-progress-bar"></div>
             <img class="bldg-thumb" id="thumb-bulat" alt="Т-64БМ «Булат» ЗСУ" />
             <div class="bldg-card-name">Булат (БМ)</div>
@@ -107,6 +118,7 @@
             <div class="bldg-card-mini">♥ 820 • 💥 125</div>
           </button>
         </div>
+        <button class="cmd-btn t64-research-btn" id="btn-t64-research" title="Покращення застосовується лише до Т-64, поставлених у чергу після дослідження">🔬 Дослідити Т-64А</button>
         <span class="build-queue-badge" id="build-queue-badge"></span>
       </div>
 
@@ -168,17 +180,18 @@
             <div class="bldg-card-cost">$1 200 • 10с</div>
             <div class="bldg-card-mini">♥ 1650 HP</div>
           </button>
-          <button class="bldg-card" id="btn-place-sc" data-type="supply_center" data-tooltip="supply_center">
-            <img class="bldg-thumb" id="thumb-sc" alt="Склад постачання" />
-            <div class="bldg-card-name">Склад</div>
-            <div class="bldg-card-cost">$900 • 8.5с</div>
-            <div class="bldg-card-mini">♥ 1350 • +$65/с</div>
-          </button>
+
           <button class="bldg-card" id="btn-place-br" data-type="barracks" data-tooltip="barracks">
             <img class="bldg-thumb" id="thumb-br" alt="Казарма ЗСУ" />
             <div class="bldg-card-name">Казарма ЗСУ</div>
             <div class="bldg-card-cost">$650 • 7с</div>
             <div class="bldg-card-mini">♥ 1150 HP</div>
+          </button>
+          <button class="bldg-card" id="btn-place-bank" data-type="bank" data-tooltip="bank">
+            <img class="bldg-thumb" id="thumb-bank" alt="Банк України" />
+            <div class="bldg-card-name">Банк України</div>
+            <div class="bldg-card-cost">$900 • 10с</div>
+            <div class="bldg-card-mini">♥ 1300 • +$2/с</div>
           </button>
           <button class="bldg-card" id="btn-place-pb" data-type="pillbox_bunker" data-tooltip="pillbox_bunker">
             <img class="bldg-thumb" id="thumb-pb" alt="Оборонний ДОТ" />

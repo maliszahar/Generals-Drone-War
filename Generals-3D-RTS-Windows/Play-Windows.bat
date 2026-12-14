@@ -15,14 +15,14 @@ start /B "" powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0server.ps1
 
 :OPEN_BROWSER
 timeout /t 2 /nobreak >nul
-if exist "%ProgramFiles%GoogleChromeApplicationchrome.exe" (
-  start "" "%ProgramFiles%GoogleChromeApplicationchrome.exe" --app=http://127.0.0.1:48512 --start-maximized
-) else if exist "%ProgramFiles(x86)%GoogleChromeApplicationchrome.exe" (
-  start "" "%ProgramFiles(x86)%GoogleChromeApplicationchrome.exe" --app=http://127.0.0.1:48512 --start-maximized
-) else if exist "%ProgramFiles(x86)%MicrosoftEdgeApplicationmsedge.exe" (
-  start "" "%ProgramFiles(x86)%MicrosoftEdgeApplicationmsedge.exe" --app=http://127.0.0.1:48512 --start-maximized
-) else if exist "%ProgramFiles%MicrosoftEdgeApplicationmsedge.exe" (
-  start "" "%ProgramFiles%MicrosoftEdgeApplicationmsedge.exe" --app=http://127.0.0.1:48512 --start-maximized
+if exist "%ProgramFiles%\Google\Chrome\Application\chrome.exe" (
+  start "" "%ProgramFiles%\Google\Chrome\Application\chrome.exe" --app=http://127.0.0.1:48512 --start-maximized
+) else if exist "%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe" (
+  start "" "%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe" --app=http://127.0.0.1:48512 --start-maximized
+) else if exist "%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe" (
+  start "" "%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe" --app=http://127.0.0.1:48512 --start-maximized
+) else if exist "%ProgramFiles%\Microsoft\Edge\Application\msedge.exe" (
+  start "" "%ProgramFiles%\Microsoft\Edge\Application\msedge.exe" --app=http://127.0.0.1:48512 --start-maximized
 ) else (
   start "" "http://127.0.0.1:48512"
 )

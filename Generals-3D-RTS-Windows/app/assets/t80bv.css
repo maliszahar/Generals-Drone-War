@@ -1,0 +1,27 @@
+/* Four production cards: retain readable targets on narrow screens. */
+@media (max-width: 679px) {
+  #prod-mode-tank .crane-cards-row.four-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+/* A single compact row keeps all four crane cards on screen at short heights. */
+#prod-mode-crane .crane-cards-row.four-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 679px), (max-height: 450px) {
+  #prod-mode-crane .crane-cards-row { gap: 3px; }
+  #prod-mode-crane .bldg-card { padding: 3px 2px; gap: 2px; }
+  #prod-mode-crane .bldg-thumb { height: 35px; }
+  #prod-mode-crane .bldg-card-name { font-size: 9px; }
+  #prod-mode-crane .bldg-card-cost, #prod-mode-crane .bldg-card-mini { font-size: 8px; }
+}
+/* Funds and the small information control remain visible without a selection. */
+body.hide-all-hud .top-right-bar:not(.hidden) { display: flex !important; }
+.info-wrap { position: relative; }
+.info-toggle { width: 32px; height: 32px; border: 1px solid rgba(255,215,0,.55); border-radius: 50%; background: #121d20ed; color: #f5d887; font: 700 18px Georgia, serif; cursor: pointer; }
+.info-toggle:hover, .info-toggle[aria-expanded="true"] { background: #384637; border-color: #ffe29a; }
+.info-panel[hidden] { display: none !important; }
+.info-panel { position: absolute; top: calc(100% + 8px); right: 0; width: min(310px, calc(100vw - 24px)); max-height: min(72vh, 460px); overflow: auto; padding: 15px; border: 1px solid rgba(211,192,123,.65); border-radius: 6px; background: #101a1bf5; color: #e7eee6; box-shadow: 0 12px 32px #0009; }
+.info-panel strong { font-size: 11px; letter-spacing: .12em; color: #e6cc83; }
+.info-panel h3 { margin: 12px 0 4px; color: #dfca94; font-size: 12px; }
+.info-panel p { margin: 4px 0; font-size: 12px; line-height: 1.5; }
+.info-panel .info-summary { color: #aebdb0; font-size: 11px; }
+.info-controls { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.info-panel .fps-pill { font-size: 11px; }
+@media (max-height: 450px) { .info-panel { max-height: calc(100vh - 65px); padding: 10px; } .info-panel h3 { margin-top: 7px; } }
