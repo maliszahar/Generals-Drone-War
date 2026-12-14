@@ -8,9 +8,9 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <title>GENERALS 3D RTS — Степовий Рубіж</title>
-    <script type="module" crossorigin src="./assets/index-GQjWxLJN.js?rev=20261217"></script>
+    <script type="module" crossorigin src="./assets/index-GQjWxLJN.js?rev=20261218"></script>
     <link rel="stylesheet" crossorigin href="./assets/index-BRGof151.css">
-    <link rel="stylesheet" href="./assets/t80bv.css?rev=20261216">
+    <link rel="stylesheet" href="./assets/t80bv.css?rev=20261218">
     <link rel="stylesheet" href="./assets/start-menu.css">
   <script defer src="./assets/start-menu.js?rev=20261215"></script>
 </head>
@@ -44,9 +44,11 @@
     </div>
 
     <div id="army-stance" class="army-stance hidden" style="display:none" aria-label="Режим усього війська">
-      <button id="stance-attack" type="button" aria-pressed="false" title="Усе військо атакує ворогів поблизу; отримує на 15% більше пошкоджень">⚔ Атака</button>
-      <button id="stance-defense" type="button" aria-pressed="true" title="Усе військо відповідає лише після нападу; прямі накази діють">🛡 Захист</button>
+      <button id="stance-attack" aria-label="Атака" type="button" aria-pressed="false" title="Усе військо атакує ворогів поблизу; отримує на 15% більше пошкоджень">⚔</button>
+      <button id="stance-defense" aria-label="Захист" type="button" aria-pressed="true" title="Вибрати територію для оборони всім військом; ворогів не переслідують">🛡</button>
+      <button id="stance-patrol" type="button" aria-label="Патрулювання" title="Патрулювання одного вибраного підрозділу" disabled>⌁</button>
     </div>
+    <div id="tactical-banner" class="tactical-banner" hidden><span id="tactical-text"></span><button id="tactical-done" type="button" hidden>✓ Готово</button><button id="tactical-cancel" type="button" aria-label="Скасувати">✕</button></div>
 
     <!-- Always-visible funds and compact information control -->
     <div class="top-right-bar hidden" id="top-right-bar" style="display:none">

@@ -32,3 +32,10 @@ body.hide-all-hud .top-right-bar:not(.hidden) { display: flex !important; }
 .army-stance button { background:#101b1ced; border:1px solid #8ca57e; border-radius:5px; color:#e9f3e6; font-size:12px; font-weight:bold; padding:7px 9px; cursor:pointer; }
 .army-stance button.active { background:#425e37; border-color:#f3d27c; color:#fff4c4; }
 @media(max-width:680px){ .army-stance{left:52px;top:8px}.army-stance button{font-size:11px;padding:6px 7px} }
+
+.army-stance button { min-width:36px; min-height:33px; font-size:16px; padding:4px 7px; }
+.army-stance button:disabled { opacity:.4; cursor:not-allowed; }
+.tactical-banner[hidden] { display:none!important; }
+.tactical-banner { position:fixed; top:50px; left:10px; z-index:38; display:flex; gap:8px; align-items:center; max-width:calc(100vw - 20px); padding:7px 9px; border:1px solid #84b87f; border-radius:5px; background:#101b1cf5; color:#effbe9; font-size:12px; }
+.tactical-banner button { border:1px solid #a4c996; border-radius:4px; background:#324b36; color:white; padding:6px; cursor:pointer; }
+.tactical-banner button:disabled { opacity:.4; }
