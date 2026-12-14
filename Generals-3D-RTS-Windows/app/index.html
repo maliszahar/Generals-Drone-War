@@ -8,9 +8,9 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <title>GENERALS 3D RTS — Степовий Рубіж</title>
-    <script type="module" crossorigin src="./assets/index-GQjWxLJN.js?rev=20261215"></script>
+    <script type="module" crossorigin src="./assets/index-GQjWxLJN.js?rev=20261216"></script>
     <link rel="stylesheet" crossorigin href="./assets/index-BRGof151.css">
-    <link rel="stylesheet" href="./assets/t80bv.css?rev=20261215">
+    <link rel="stylesheet" href="./assets/t80bv.css?rev=20261216">
     <link rel="stylesheet" href="./assets/start-menu.css">
   <script defer src="./assets/start-menu.js?rev=20261215"></script>
 </head>
@@ -41,6 +41,11 @@
         <button class="menu-item-btn" id="btn-restart">↻ Рестарт</button>
         <button class="menu-item-btn" id="btn-hide-all-ui">👁 Сховати все меню</button>
       </div>
+    </div>
+
+    <div id="army-stance" class="army-stance hidden" style="display:none" aria-label="Режим усього війська">
+      <button id="stance-attack" type="button" aria-pressed="false" title="Усе військо атакує ворогів поблизу; отримує на 15% більше пошкоджень">⚔ Атака</button>
+      <button id="stance-defense" type="button" aria-pressed="true" title="Усе військо відповідає лише після нападу; прямі накази діють">🛡 Захист</button>
     </div>
 
     <!-- Always-visible funds and compact information control -->

@@ -11,6 +11,7 @@ const mime = {
   '.glb': 'model/gltf-binary',
   '.png': 'image/png',
   '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
   '.webmanifest': 'application/manifest+json',
 };
 

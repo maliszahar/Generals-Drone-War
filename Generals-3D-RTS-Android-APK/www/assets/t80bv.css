@@ -27,3 +27,8 @@ body.hide-all-hud .top-right-bar:not(.hidden) { display: flex !important; }
 @media (max-height: 450px) { .info-panel { max-height: calc(100vh - 65px); padding: 10px; } .info-panel h3 { margin-top: 7px; } }
 
 .voice-setting { display:flex; gap:8px; align-items:center; margin-top:8px; font-size:12px; color:#e7eee6; }
+
+.army-stance { position:fixed; left:58px; top:10px; z-index:31; display:flex; gap:4px; }
+.army-stance button { background:#101b1ced; border:1px solid #8ca57e; border-radius:5px; color:#e9f3e6; font-size:12px; font-weight:bold; padding:7px 9px; cursor:pointer; }
+.army-stance button.active { background:#425e37; border-color:#f3d27c; color:#fff4c4; }
+@media(max-width:680px){ .army-stance{left:52px;top:8px}.army-stance button{font-size:11px;padding:6px 7px} }

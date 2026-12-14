@@ -11,6 +11,7 @@ $mime = @{
   '.glb'  = 'model/gltf-binary'
   '.png'  = 'image/png'
   '.mp3'  = 'audio/mpeg'
+  '.wav'  = 'audio/wav'
   '.jpg'  = 'image/jpeg'
   '.svg'  = 'image/svg+xml'
   '.json' = 'application/json; charset=utf-8'
