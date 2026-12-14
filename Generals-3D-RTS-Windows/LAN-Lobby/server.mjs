@@ -21,7 +21,7 @@ export function createLobbyServer({ maxRooms = 128 } = {}) {
   const error = (ws, code, message) => send(ws, { type: 'error', code, message });
   const publish = (room) => {
     const snapshot = { type: 'room', code: room.code, host: room.host,
-      players: [...room.players.values()].map(p => ({ id: p.id, name: p.name })),
+      players: [...room.players.values()].map(p => ({ id: p.id, name: p.name, position: p.position, team: p.team, army: p.army })),
       maxPlayers: 3, mode: 'free-for-all', gameplayAvailable: false };
     for (const player of room.players.values()) send(player.ws, snapshot);
   };
@@ -54,6 +54,19 @@ export function createLobbyServer({ maxRooms = 128 } = {}) {
         error(ws, 'BAD_MESSAGE', 'Невірний формат.'); return;
       }
       if (msg.type === 'leave') { detach(ws); send(ws, { type: 'left' }); return; }
+      if (msg.type === 'configure') {
+        const room = rooms.get(ws.roomCode), player = room?.players.get(ws.playerId);
+        if (!player) { error(ws, 'NOT_IN_ROOM', 'Спочатку приєднайтесь до кімнати.'); return; }
+        if (msg.position !== undefined && msg.position !== null && (!Number.isInteger(msg.position) || msg.position < 1 || msg.position > 3)) { error(ws, 'BAD_POSITION', 'Виберіть місце від 1 до 3.'); return; }
+        if (msg.team !== undefined && (!Number.isInteger(msg.team) || msg.team < 1 || msg.team > 6)) { error(ws, 'BAD_TEAM', 'Номер команди має бути від 1 до 6.'); return; }
+        if (msg.army !== undefined && msg.army !== 'ukraine') { error(ws, 'BAD_ARMY', 'Поки доступна лише Україна.'); return; }
+        if (msg.position != null && [...room.players.values()].some(p => p.id !== player.id && p.position === msg.position)) { error(ws, 'POSITION_TAKEN', 'Це місце вже зайняте. Оберіть вільне.'); publish(room); return; }
+        if (msg.position !== undefined) player.position = msg.position;
+        if (msg.team !== undefined) player.team = msg.team;
+        if (msg.army !== undefined) player.army = msg.army;
+        publish(room); return;
+      }
+
       if (msg.type === 'start') {
         const room = rooms.get(ws.roomCode);
         if (!room) { error(ws, 'NOT_IN_ROOM', 'Спочатку приєднайтесь до кімнати.'); return; }
@@ -79,7 +92,7 @@ export function createLobbyServer({ maxRooms = 128 } = {}) {
         if (room.players.size >= 3) { error(ws, 'FULL', 'Кімната вже заповнена.'); return; }
         if (room.password && password !== room.password) { error(ws, 'PASSWORD_REQUIRED', password ? 'Неправильний пароль кімнати.' : 'Для цієї кімнати потрібен пароль.'); return; }
       }
-      ws.roomCode = room.code; room.players.set(ws.playerId, { id: ws.playerId, name, ws });
+      ws.roomCode = room.code; room.players.set(ws.playerId, { id: ws.playerId, name, ws, position: null, team: [1,2,3].find(n => ![...room.players.values()].some(p => p.team === n)) ?? 1, army: 'ukraine' });
       const addresses = msg.type === 'create' ? [...new Set(Object.values(networkInterfaces()).flat().filter(info => info && info.family === 'IPv4' && !info.internal).map(info => info.address))] : undefined;
       send(ws, { type: 'joined', id: ws.playerId, code: room.code, ...(addresses ? { addresses } : {}) }); publish(room);
     });

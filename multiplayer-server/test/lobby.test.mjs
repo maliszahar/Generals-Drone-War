@@ -80,3 +80,19 @@ test('optional password protects room, wrong or missing password does not join',
     a.ws.close(); b.ws.close();
   } finally { await app.close(); }
 });
+
+test('positions are exclusive, configurable only by their owner, and teams are 1 to 6', async () => {
+  const app=createLobbyServer();await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+  try {
+    const url=`ws://127.0.0.1:${app.server.address().port}/lobby`,a=await client(url),b=await client(url);
+    a.send({type:'create',name:'A'});const joined=await a.next('joined');await a.next('room');
+    b.send({type:'join',name:'B',code:joined.code});const bj=await b.next('joined');await a.next('room',r=>r.players.length===2);await b.next('room');
+    a.send({type:'configure',position:1,team:6,army:'ukraine'});const first=await b.next('room',r=>r.players.some(p=>p.id===joined.id&&p.position===1));assert.equal(first.players.find(p=>p.id===joined.id).team,6);
+    b.send({type:'configure',position:1});assert.equal((await b.next('error')).code,'POSITION_TAKEN');
+    b.send({type:'configure',team:7});assert.equal((await b.next('error')).code,'BAD_TEAM');
+    b.send({type:'configure',army:'russia'});assert.equal((await b.next('error')).code,'BAD_ARMY');
+    b.send({type:'configure',position:2,team:6,id:joined.id});const updated=await a.next('room',r=>r.players.some(p=>p.id===bj.id&&p.position===2));assert.equal(updated.players.find(p=>p.id===joined.id).position,1);assert.equal(updated.players.find(p=>p.id===bj.id).team,6);
+    a.send({type:'configure',position:3});await a.next('room',r=>r.players.some(p=>p.id===joined.id&&p.position===3));b.send({type:'configure',position:1});assert.equal((await b.next('room',r=>r.players.some(p=>p.id===bj.id&&p.position===1))).players.find(p=>p.id===joined.id).position,3);
+    a.ws.close();b.ws.close();
+  } finally { await app.close(); }
+});
