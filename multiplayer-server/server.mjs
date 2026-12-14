@@ -1,0 +1,106 @@
+import { createServer } from 'node:http';
+import { randomBytes } from 'node:crypto';
+import { WebSocketServer, WebSocket } from 'ws';
+import { fileURLToPath } from 'node:url';
+
+// Lobby foundation only: explicitly refuses starting a match until synchronization exists.
+export function createLobbyServer({ maxRooms = 128 } = {}) {
+  const rooms = new Map();
+  const server = createServer((req, res) => {
+    if (req.method === 'GET' && req.url === '/health') {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ service: 'steppe-lobby', onlineMatches: false }));
+    } else {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not found');
+    }
+  });
+  const wss = new WebSocketServer({ server, path: '/lobby', maxPayload: 1024, perMessageDeflate: false });
+  const send = (ws, message) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message)); };
+  const error = (ws, code, message) => send(ws, { type: 'error', code, message });
+  const publish = (room) => {
+    const snapshot = { type: 'room', code: room.code, host: room.host,
+      players: [...room.players.values()].map(p => ({ id: p.id, name: p.name })),
+      maxPlayers: 3, mode: 'free-for-all', gameplayAvailable: false };
+    for (const player of room.players.values()) send(player.ws, snapshot);
+  };
+  const detach = (ws) => {
+    const room = rooms.get(ws.roomCode);
+    if (!room) { ws.roomCode = null; return; }
+    room.players.delete(ws.playerId); ws.roomCode = null;
+    if (room.players.size === 0) { rooms.delete(room.code); return; }
+    if (room.host === ws.playerId) room.host = room.players.keys().next().value;
+    publish(room);
+  };
+  const generateCode = () => {
+    let code; do { code = randomBytes(4).toString('hex').toUpperCase(); } while (rooms.has(code));
+    return code;
+  };
+  wss.on('connection', ws => {
+    ws.playerId = randomBytes(8).toString('hex');
+    ws.roomCode = null;
+    ws.isAlive = true;
+    ws.on('pong', () => { ws.isAlive = true; });
+    let windowStart = Date.now(), count = 0;
+    ws.on('message', (data, binary) => {
+      const now = Date.now();
+      if (now - windowStart >= 10000) { windowStart = now; count = 0; }
+      if (++count > 40) { ws.close(1008, 'Rate limit'); return; }
+      if (binary) { error(ws, 'BAD_MESSAGE', 'Очікується текстове повідомлення.'); return; }
+      let msg;
+      try { msg = JSON.parse(data.toString()); } catch { error(ws, 'BAD_MESSAGE', 'Невірний формат.'); return; }
+      if (!msg || typeof msg !== 'object' || Array.isArray(msg) || typeof msg.type !== 'string') {
+        error(ws, 'BAD_MESSAGE', 'Невірний формат.'); return;
+      }
+      if (msg.type === 'leave') { detach(ws); send(ws, { type: 'left' }); return; }
+      if (msg.type === 'start') {
+        const room = rooms.get(ws.roomCode);
+        if (!room) { error(ws, 'NOT_IN_ROOM', 'Спочатку приєднайтесь до кімнати.'); return; }
+        if (room.host !== ws.playerId) { error(ws, 'NOT_HOST', 'Запустити може лише власник кімнати.'); return; }
+        if (room.players.size !== 3) { error(ws, 'NEED_THREE', 'Потрібно рівно три гравці.'); return; }
+        error(ws, 'GAMEPLAY_NOT_READY', 'Мережевий бій і синхронізація ще не реалізовані.'); return;
+      }
+      if (msg.type !== 'create' && msg.type !== 'join') { error(ws, 'UNKNOWN_TYPE', 'Невідома команда.'); return; }
+      if (ws.roomCode) { error(ws, 'ALREADY_IN_ROOM', 'Спочатку залиште поточну кімнату.'); return; }
+      const name = typeof msg.name === 'string' ? msg.name.trim() : '';
+      if (!name || [...name].length > 24 || /[\u0000-\u001f\u007f]/.test(name)) {
+        error(ws, 'BAD_NAME', 'Ім’я має містити від 1 до 24 символів.'); return;
+      }
+      let room;
+      if (msg.type === 'create') {
+        if (rooms.size >= maxRooms) { error(ws, 'CAPACITY', 'Забагато кімнат.'); return; }
+        const code = generateCode(); room = { code, host: ws.playerId, players: new Map() }; rooms.set(code, room);
+      } else {
+        const code = typeof msg.code === 'string' ? msg.code.trim().toUpperCase() : '';
+        if (!/^[0-9A-F]{8}$/.test(code) || !(room = rooms.get(code))) { error(ws, 'NOT_FOUND', 'Кімнату не знайдено.'); return; }
+        if (room.players.size >= 3) { error(ws, 'FULL', 'Кімната вже заповнена.'); return; }
+      }
+      ws.roomCode = room.code; room.players.set(ws.playerId, { id: ws.playerId, name, ws });
+      send(ws, { type: 'joined', id: ws.playerId, code: room.code }); publish(room);
+    });
+    ws.on('close', () => detach(ws));
+    ws.on('error', () => {});
+    send(ws, { type: 'hello', protocol: 1, gameplayAvailable: false });
+  });
+  const heartbeat = setInterval(() => {
+    for (const ws of wss.clients) {
+      if (!ws.isAlive) { ws.terminate(); continue; }
+      ws.isAlive = false; ws.ping();
+    }
+  }, 30000);
+  heartbeat.unref();
+  server.on('close', () => clearInterval(heartbeat));
+  return { server, wss, rooms, close: async () => {
+    clearInterval(heartbeat);
+    for (const ws of wss.clients) ws.terminate();
+    await new Promise(resolve => wss.close(resolve));
+    if (server.listening) await new Promise((resolve, reject) => server.close(err => err ? reject(err) : resolve()));
+  } };
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const port = Number(process.env.PORT || 8080), host = process.env.HOST || '0.0.0.0';
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid PORT');
+  const { server } = createLobbyServer();
+  server.listen(port, host, () => console.log(`Experimental lobby on ${host}:${port}; multiplayer gameplay is not implemented.`));
+}

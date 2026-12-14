@@ -1,0 +1,67 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { WebSocket } from 'ws';
+import { createLobbyServer } from '../server.mjs';
+
+async function client(url) {
+  const ws = new WebSocket(url), queue = [], waiting = [];
+  ws.on('message', data => {
+    const msg = JSON.parse(data.toString());
+    const pos = waiting.findIndex(w => w.test(msg));
+    if (pos < 0) queue.push(msg); else { const [w] = waiting.splice(pos, 1); clearTimeout(w.timer); w.resolve(msg); }
+  });
+  await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
+  return { ws, send: msg => ws.send(JSON.stringify(msg)), next: (type, filter = () => true) => new Promise((resolve, reject) => {
+    const test = m => m.type === type && filter(m), i = queue.findIndex(test);
+    if (i >= 0) { resolve(queue.splice(i, 1)[0]); return; }
+    const waiter = { test, resolve, timer: setTimeout(() => { const j = waiting.indexOf(waiter); if (j >= 0) waiting.splice(j, 1); reject(new Error(`Timed out waiting for ${type}`)); }, 3000) };
+    waiting.push(waiter);
+  }) };
+}
+
+test('three-player free-for-all lobby enforces room limits and never pretends gameplay exists', async () => {
+  const app = createLobbyServer();
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  const port = app.server.address().port, url = `ws://127.0.0.1:${port}/lobby`;
+  try {
+    const health = await fetch(`http://127.0.0.1:${port}/health`).then(r => r.json());
+    assert.equal(health.onlineMatches, false);
+    const [a,b,c,d] = await Promise.all([client(url),client(url),client(url),client(url)]);
+    assert.equal((await a.next('hello')).gameplayAvailable, false);
+    a.send({type:'create',name:'Гравець 1'});
+    const joined = await a.next('joined');
+    const first = await a.next('room', r => r.players.length === 1);
+    assert.equal(first.host, joined.id); assert.equal(first.mode, 'free-for-all');
+    a.send({type:'start'}); assert.equal((await a.next('error')).code, 'NEED_THREE');
+    b.send({type:'join',code:joined.code,name:'Гравець 2'}); await b.next('joined');
+    await a.next('room', r => r.players.length === 2);
+    c.send({type:'join',code:joined.code.toLowerCase(),name:'Гравець 3'}); await c.next('joined');
+    const full = await a.next('room', r => r.players.length === 3);
+    assert.equal(full.gameplayAvailable, false); assert.equal(full.maxPlayers,3);
+    d.send({type:'join',code:joined.code,name:'Четвертий'}); assert.equal((await d.next('error')).code,'FULL');
+    b.send({type:'start'}); assert.equal((await b.next('error')).code,'NOT_HOST');
+    a.send({type:'start'}); assert.equal((await a.next('error')).code,'GAMEPLAY_NOT_READY');
+    a.send({type:'orders',team:'enemy'}); assert.equal((await a.next('error')).code,'UNKNOWN_TYPE');
+    a.ws.close();
+    const remaining = await b.next('room', r => r.players.length === 2);
+    assert.equal(remaining.host, remaining.players[0].id);
+    b.send({type:'leave'}); await b.next('left');
+    c.send({type:'leave'}); await c.next('left');
+    assert.equal(app.rooms.size,0);
+    for (const x of [b,c,d]) x.ws.close();
+  } finally { await app.close(); }
+});
+
+test('bad room inputs rejected without joining', async () => {
+  const app = createLobbyServer({maxRooms:1});
+  await new Promise(resolve => app.server.listen(0,'127.0.0.1',resolve));
+  try {
+    const url=`ws://127.0.0.1:${app.server.address().port}/lobby`,a=await client(url),b=await client(url);
+    a.send({type:'create',name:''}); assert.equal((await a.next('error')).code,'BAD_NAME');
+    a.send({type:'join',name:'A',code:'not a code'}); assert.equal((await a.next('error')).code,'NOT_FOUND');
+    a.send({type:'create',name:'A'}); await a.next('joined');
+    a.send({type:'create',name:'Again'}); assert.equal((await a.next('error')).code,'ALREADY_IN_ROOM');
+    b.send({type:'create',name:'B'}); assert.equal((await b.next('error')).code,'CAPACITY');
+    a.ws.close();b.ws.close();
+  } finally { await app.close(); }
+});
