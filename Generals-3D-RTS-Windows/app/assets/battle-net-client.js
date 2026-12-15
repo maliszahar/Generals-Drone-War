@@ -226,6 +226,13 @@ function enemyAutoTarget() {
   if (state.mode === 'host') return state.side1IsAi;
   return true;
 }
+// In a LAN battle with a human on the opposing side, units of the local enemy
+// team still have to defend themselves when shot (same as a human player's
+// units do in the offline game). The AI wave/attack behaviour stays off.
+function enemyRetaliates() {
+  ensureLaunchFromWindow();
+  return state.mode === 'host' && !state.side1IsAi;
+}
 function aiBase() {
   ensureLaunchFromWindow();
   const local = buildSites();
@@ -734,6 +741,14 @@ function installGuestWrappers() {
 
   const callbacks = hud.callbacks;
   callbacks.onTogglePause = () => { showToast('Пауза доступна лише власнику гри.'); };
+  // Buildings are plain objects created later, so the rally-point click is
+  // routed through a hook in the bundle instead of wrapping a prototype.
+  callbacks.onRallyBuildings = (buildings, x, z) => {
+    for (const building of buildings) {
+      if (!building || !building.alive || building.team !== 'player') continue;
+      sendGuestCommand({ type: 'rally', building: building.id, x, z });
+    }
+  };
   callbacks.onToggleT64Ammo = () => {
     const units = we.getSelectedPlayerUnits().filter(u => u.isT64 && (u.t64Level == null || u.t64Level >= 2));
     if (!units.length) return;
@@ -1431,6 +1446,6 @@ export function installBattleNetwork(ctx) {
 }
 
 export const battleNet = Object.freeze({
-  siteForTeam, cameraStart, teamGetsCrane, teamHasExtras, enemyAutoTarget, aiBase,
+  siteForTeam, cameraStart, teamGetsCrane, teamHasExtras, enemyAutoTarget, enemyRetaliates, aiBase,
   aiEnabled, guestSideHuman, isHost, isGuest, guestTick, hostEnded,
 });
