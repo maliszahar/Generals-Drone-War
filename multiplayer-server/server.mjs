@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { networkInterfaces } from 'node:os';
 
 // Lobby foundation only: explicitly refuses starting a match until synchronization exists.
-export function createLobbyServer({ maxRooms = 128, reconnectMs = 120000 } = {}) {
+export function createLobbyServer({ maxRooms = 128, reconnectMs = 120000, allowExperimentalBridge = false } = {}) {
   const rooms = new Map();
   const colors = ['blue','red','green','yellow','purple','orange'];
   const members = room => [...room.players.values(), ...room.bots.values()];
@@ -20,7 +20,7 @@ export function createLobbyServer({ maxRooms = 128, reconnectMs = 120000 } = {})
       res.end('Not found');
     }
   });
-  const wss = new WebSocketServer({ server, path: '/lobby', maxPayload: 1024, perMessageDeflate: false });
+  const wss = new WebSocketServer({ server, path: '/lobby', maxPayload: allowExperimentalBridge ? 131072 : 1024, perMessageDeflate: false });
   const send = (ws, message) => { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message)); };
   const error = (ws, code, message) => send(ws, { type: 'error', code, message });
   const publish = (room) => {
@@ -41,6 +41,7 @@ export function createLobbyServer({ maxRooms = 128, reconnectMs = 120000 } = {})
     const room = rooms.get(ws.roomCode), player = room?.players.get(ws.playerId);
     ws.roomCode = null;
     if (!player || player.ws !== ws) return;
+    if (room.debugBridge) { room.debugBridge = null; for (const p of room.players.values()) send(p.ws, {type:'debug_bridge_closed'}); }
     if (!reserve || reconnectMs <= 0) { removePlayer(room, player); return; }
     player.ws = null; player.ready = false; clearReady(room);
     player.expiresAt = Date.now() + reconnectMs;
@@ -82,6 +83,38 @@ export function createLobbyServer({ maxRooms = 128, reconnectMs = 120000 } = {})
         send(ws, {type:'joined', id:player.id, code:room.code, resumeToken:player.resumeToken, resumed:true, passwordProtected:!!room.password, ...(addresses ? { addresses } : {})}); publish(room); return;
       }
 
+      // Isolated test transport only. The packaged server never enables this flag;
+      // it is not a game mode, does not authenticate untrusted internet users, and
+      // deliberately does not use the real start button.
+      if (msg.type.startsWith('debug_bridge_')) {
+        if (!allowExperimentalBridge) { error(ws, 'UNKNOWN_TYPE', 'Невідома команда.'); return; }
+        const room = rooms.get(ws.roomCode), player = room?.players.get(ws.playerId);
+        if (!player || player.ws !== ws) { error(ws, 'NOT_IN_ROOM', 'Спочатку приєднайтесь до кімнати.'); return; }
+        if (msg.type === 'debug_bridge_begin') {
+          const online = [...room.players.values()].filter(p => p.ws);
+          if (room.host !== player.id) { error(ws, 'NOT_HOST', 'Лише власник може почати тест.'); return; }
+          if (room.debugBridge || room.bots.size || online.length !== 2 || room.players.size !== 2) { error(ws, 'BAD_TEST_ROOM', 'Для тесту потрібні дві людини без ботів.'); return; }
+          const guest = online.find(p => p.id !== player.id);
+          room.debugBridge = {host:player.id, guest:guest.id};
+          send(player.ws,{type:'debug_bridge_ready',role:'host'}); send(guest.ws,{type:'debug_bridge_ready',role:'guest'}); return;
+        }
+        const bridge = room.debugBridge;
+        if (!bridge) { error(ws, 'NO_TEST_BRIDGE', 'Тестове з’єднання не працює.'); return; }
+        if (msg.type === 'debug_bridge_snapshot') {
+          if (player.id !== bridge.host) { error(ws, 'NOT_HOST', 'Тільки власник може передати стан.'); return; }
+          const snapshot=msg.snapshot;
+          if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot) || snapshot.version !== 1 || snapshot.purpose !== 'local-diagnostics-only' || !Array.isArray(snapshot.units) || !Array.isArray(snapshot.buildings) || snapshot.units.length > 512 || snapshot.buildings.length > 256) { error(ws,'BAD_SNAPSHOT','Невірний тестовий стан.'); return; }
+          send(room.players.get(bridge.guest)?.ws,{type:'debug_bridge_snapshot',snapshot}); return;
+        }
+        if (msg.type === 'debug_bridge_command') {
+          if (player.id !== bridge.guest) { error(ws, 'NOT_GUEST', 'Лише другий учасник може надіслати тестовий наказ.'); return; }
+          const c=msg.command;
+          if (!c || typeof c !== 'object' || Array.isArray(c) || !['move','attack','stop'].includes(c.type) || !Array.isArray(c.units) || c.units.length < 1 || c.units.length > 32 || new Set(c.units).size !== c.units.length || c.units.some(id=>typeof id !== 'string' || !/^unit:[1-9][0-9]{0,14}$/.test(id)) || (c.type==='move' && (!Number.isFinite(c.x)||!Number.isFinite(c.z))) || (c.type==='attack' && (typeof c.target!=='string'||!/^(unit|building):[1-9][0-9]{0,14}$/.test(c.target)))) { error(ws,'BAD_COMMAND','Невірний тестовий наказ.'); return; }
+          const command={type:c.type,units:c.units.slice()};if(c.type==='move'){command.x=c.x;command.z=c.z;command.attackMove=c.attackMove===true}if(c.type==='attack')command.target=c.target;
+          send(room.players.get(bridge.host)?.ws,{type:'debug_bridge_command',role:'enemy',command}); return;
+        }
+        error(ws,'UNKNOWN_TYPE','Невідома команда.'); return;
+      }
       if (msg.type === 'configure') {
         const room = rooms.get(ws.roomCode), player = room?.players.get(ws.playerId);
         if (!player) { error(ws, 'NOT_IN_ROOM', 'Спочатку приєднайтесь до кімнати.'); return; }

@@ -126,3 +126,20 @@ test('host is reserved while offline and transfers only after expiry', async () 
 test('four bots allowed for future six-player rooms; current map still has three positions', async () => {
  const app=createLobbyServer();await new Promise(r=>app.server.listen(0,'127.0.0.1',r));try{const url=`ws://127.0.0.1:${app.server.address().port}/lobby`,a=await client(url);a.send({type:'create',name:'A'});await a.next('joined');await a.next('room');let room;for(let i=1;i<=4;i++){a.send({type:'bot_add'});room=await a.next('room',r=>r.bots.length===i)}assert.equal(room.maxPlayers,6);assert.equal(room.maxBots,4);assert.equal(room.positionsAvailable,3);assert.equal(room.bots.filter(b=>b.position===null).length,1);assert.equal(new Set(room.bots.map(b=>b.color)).size,4);a.send({type:'bot_add'});assert.equal((await a.next('error')).code,'BOT_LIMIT');a.send({type:'configure',position:4});assert.equal((await a.next('error')).code,'BAD_POSITION');a.ws.close()}finally{await app.close()}
 });
+
+test('real packaged lobby rejects experimental bridge messages by default', async () => {
+ const app=createLobbyServer();await new Promise(r=>app.server.listen(0,'127.0.0.1',r));try{const a=await client(`ws://127.0.0.1:${app.server.address().port}/lobby`);a.send({type:'create',name:'A'});await a.next('joined');a.send({type:'debug_bridge_begin'});assert.equal((await a.next('error')).code,'UNKNOWN_TYPE');a.ws.close()}finally{await app.close()}
+});
+
+test('test-only bridge binds guest command role and forwards only host snapshots', async () => {
+ const app=createLobbyServer({allowExperimentalBridge:true});await new Promise(r=>app.server.listen(0,'127.0.0.1',r));
+ try{const url=`ws://127.0.0.1:${app.server.address().port}/lobby`,a=await client(url),b=await client(url);a.send({type:'create',name:'A'});const room=await a.next('joined');b.send({type:'join',name:'B',code:room.code});await b.next('joined');
+ b.send({type:'debug_bridge_begin'});assert.equal((await b.next('error')).code,'NOT_HOST');a.send({type:'debug_bridge_begin'});assert.equal((await a.next('debug_bridge_ready')).role,'host');assert.equal((await b.next('debug_bridge_ready')).role,'guest');
+ b.send({type:'debug_bridge_snapshot',snapshot:{}});assert.equal((await b.next('error')).code,'NOT_HOST');
+ a.send({type:'debug_bridge_snapshot',snapshot:{version:1,purpose:'local-diagnostics-only',units:[],buildings:[]}});assert.equal((await b.next('debug_bridge_snapshot')).snapshot.version,1);
+ b.send({type:'debug_bridge_command',role:'player',command:{type:'move',units:['unit:12'],x:8,z:9,role:'player'}});const cmd=await a.next('debug_bridge_command');assert.equal(cmd.role,'enemy');assert.equal(cmd.command.role,undefined);
+ b.send({type:'debug_bridge_command',command:{type:'move',units:['unit:12','unit:12'],x:8,z:9}});assert.equal((await b.next('error')).code,'BAD_COMMAND');
+ a.send({type:'debug_bridge_command',command:{type:'stop',units:['unit:12']}});assert.equal((await a.next('error')).code,'NOT_GUEST');
+ b.ws.close();await a.next('debug_bridge_closed');a.send({type:'debug_bridge_snapshot',snapshot:{version:1,purpose:'local-diagnostics-only',units:[],buildings:[]}});assert.equal((await a.next('error')).code,'NO_TEST_BRIDGE');a.ws.close();
+ }finally{await app.close()}
+});
