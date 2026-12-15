@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { networkInterfaces } from 'node:os';
 
 // Lobby foundation only: explicitly refuses starting a match until synchronization exists.
-export function createLobbyServer({ maxRooms = 128 } = {}) {
+export function createLobbyServer({ maxRooms = 128, reconnectMs = 120000 } = {}) {
   const rooms = new Map();
   const colors = ['blue','red','green','yellow','purple','orange'];
   const members = room => [...room.players.values(), ...room.bots.values()];
@@ -21,22 +21,31 @@ export function createLobbyServer({ maxRooms = 128 } = {}) {
     }
   });
   const wss = new WebSocketServer({ server, path: '/lobby', maxPayload: 1024, perMessageDeflate: false });
-  const send = (ws, message) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message)); };
+  const send = (ws, message) => { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message)); };
   const error = (ws, code, message) => send(ws, { type: 'error', code, message });
   const publish = (room) => {
     const snapshot = { type: 'room', code: room.code, host: room.host,
-      players: [...room.players.values()].map(p => ({ id: p.id, name: p.name, position: p.position, team: p.team, army: p.army, color: p.color, ready: p.ready })),
+      players: [...room.players.values()].map(p => ({ id: p.id, name: p.name, position: p.position, team: p.team, army: p.army, color: p.color, ready: p.ready, connected: !!p.ws })),
       bots: [...room.bots.values()].map(b => ({...b})),
       maxPlayers: 3, mode: 'free-for-all', gameplayAvailable: false };
     for (const player of room.players.values()) send(player.ws, snapshot);
   };
-  const detach = (ws) => {
-    const room = rooms.get(ws.roomCode);
-    if (!room) { ws.roomCode = null; return; }
-    room.players.delete(ws.playerId); ws.roomCode = null; clearReady(room);
+  const removePlayer = (room, player) => {
+    if (player.expiryTimer) { clearTimeout(player.expiryTimer); player.expiryTimer = null; }
+    room.players.delete(player.id); clearReady(room);
     if (room.players.size === 0) { rooms.delete(room.code); return; }
-    if (room.host === ws.playerId) room.host = room.players.keys().next().value;
+    if (room.host === player.id) room.host = room.players.keys().next().value;
     publish(room);
+  };
+  const detach = (ws, reserve = false) => {
+    const room = rooms.get(ws.roomCode), player = room?.players.get(ws.playerId);
+    ws.roomCode = null;
+    if (!player || player.ws !== ws) return;
+    if (!reserve || reconnectMs <= 0) { removePlayer(room, player); return; }
+    player.ws = null; player.ready = false; clearReady(room);
+    player.expiresAt = Date.now() + reconnectMs;
+    player.expiryTimer = setTimeout(() => { if (!player.ws) removePlayer(room, player); }, reconnectMs);
+    player.expiryTimer.unref(); publish(room);
   };
   const generateCode = () => {
     let code; do { code = randomBytes(4).toString('hex').toUpperCase(); } while (rooms.has(code));
@@ -59,6 +68,20 @@ export function createLobbyServer({ maxRooms = 128 } = {}) {
         error(ws, 'BAD_MESSAGE', 'Невірний формат.'); return;
       }
       if (msg.type === 'leave') { detach(ws); send(ws, { type: 'left' }); return; }
+      if (msg.type === 'resume') {
+        if (ws.roomCode) { error(ws, 'ALREADY_IN_ROOM', 'Спочатку залиште кімнату.'); return; }
+        const code = typeof msg.code === 'string' ? msg.code.trim().toUpperCase() : '';
+        const room = rooms.get(code), token = typeof msg.token === 'string' ? msg.token : '';
+        const player = room && /^[a-f0-9]{64}$/.test(token) ? [...room.players.values()].find(p => p.resumeToken === token) : null;
+        if (!player) { error(ws, 'RESUME_NOT_FOUND', 'Кімнату або збережене місце не знайдено.'); return; }
+        if (player.ws) { error(ws, 'RESUME_ACTIVE', 'Гравець ще підключений. Спробуйте за кілька секунд.'); return; }
+        if (Date.now() >= player.expiresAt) { removePlayer(room, player); error(ws, 'RESUME_EXPIRED', 'Час повернення минув.'); return; }
+        clearTimeout(player.expiryTimer); player.expiryTimer=null; player.expiresAt=null; player.ws=ws;
+        ws.playerId=player.id; ws.roomCode=room.code; clearReady(room);
+        const addresses = room.host === player.id ? [...new Set(Object.values(networkInterfaces()).flat().filter(info => info && info.family === 'IPv4' && !info.internal).map(info => info.address))] : undefined;
+        send(ws, {type:'joined', id:player.id, code:room.code, resumeToken:player.resumeToken, resumed:true, passwordProtected:!!room.password, ...(addresses ? { addresses } : {})}); publish(room); return;
+      }
+
       if (msg.type === 'configure') {
         const room = rooms.get(ws.roomCode), player = room?.players.get(ws.playerId);
         if (!player) { error(ws, 'NOT_IN_ROOM', 'Спочатку приєднайтесь до кімнати.'); return; }
@@ -128,11 +151,11 @@ export function createLobbyServer({ maxRooms = 128 } = {}) {
         if (members(room).length >= 3) { error(ws, 'FULL', 'Кімната вже заповнена.'); return; }
         if (room.password && password !== room.password) { error(ws, 'PASSWORD_REQUIRED', password ? 'Неправильний пароль кімнати.' : 'Для цієї кімнати потрібен пароль.'); return; }
       }
-      clearReady(room); ws.roomCode = room.code; room.players.set(ws.playerId, { id: ws.playerId, name, ws, position: null, team: [1,2,3,4,5,6].find(n => !members(room).some(p => p.team === n)) ?? 1, army: 'ukraine', color: freeColor(room), ready: false });
+      clearReady(room); ws.roomCode = room.code; const resumeToken = randomBytes(32).toString('hex'); room.players.set(ws.playerId, { id: ws.playerId, name, ws, position: null, team: [1,2,3,4,5,6].find(n => !members(room).some(p => p.team === n)) ?? 1, army: 'ukraine', color: freeColor(room), ready: false, resumeToken, expiresAt: null, expiryTimer: null });
       const addresses = msg.type === 'create' ? [...new Set(Object.values(networkInterfaces()).flat().filter(info => info && info.family === 'IPv4' && !info.internal).map(info => info.address))] : undefined;
-      send(ws, { type: 'joined', id: ws.playerId, code: room.code, ...(addresses ? { addresses } : {}) }); publish(room);
+      send(ws, { type: 'joined', id: ws.playerId, code: room.code, resumeToken, passwordProtected: !!room.password, ...(addresses ? { addresses } : {}) }); publish(room);
     });
-    ws.on('close', () => detach(ws));
+    ws.on('close', () => detach(ws, true));
     ws.on('error', () => {});
     send(ws, { type: 'hello', protocol: 1, gameplayAvailable: false });
   });
@@ -146,7 +169,8 @@ export function createLobbyServer({ maxRooms = 128 } = {}) {
   server.on('close', () => clearInterval(heartbeat));
   return { server, wss, rooms, close: async () => {
     clearInterval(heartbeat);
-    for (const ws of wss.clients) ws.terminate();
+    for (const room of rooms.values()) for (const p of room.players.values()) if (p.expiryTimer) clearTimeout(p.expiryTimer);
+    for (const ws of wss.clients) { ws.roomCode = null; ws.terminate(); }
     await new Promise(resolve => wss.close(resolve));
     if (server.listening) await new Promise((resolve, reject) => server.close(err => err ? reject(err) : resolve()));
   } };

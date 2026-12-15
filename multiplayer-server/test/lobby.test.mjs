@@ -42,7 +42,7 @@ test('three-player free-for-all lobby enforces room limits and never pretends ga
     b.send({type:'start'}); assert.equal((await b.next('error')).code,'NOT_HOST');
     a.send({type:'start'}); assert.equal((await a.next('error')).code,'GAMEPLAY_NOT_READY');
     a.send({type:'orders',team:'enemy'}); assert.equal((await a.next('error')).code,'UNKNOWN_TYPE');
-    a.ws.close();
+    a.send({type:'leave'}); await a.next('left'); a.ws.close();
     const remaining = await b.next('room', r => r.players.length === 2);
     assert.equal(remaining.host, remaining.players[0].id);
     b.send({type:'leave'}); await b.next('left');
@@ -104,4 +104,20 @@ test('host manages bots, unique colors and positions, readiness resets', async (
  b.send({type:'bot_configure',id:bot.id,difficulty:'hard'});assert.equal((await b.next('error')).code,'NOT_HOST');a.send({type:'bot_configure',id:bot.id,position:1});assert.equal((await a.next('error')).code,'POSITION_TAKEN');a.send({type:'bot_configure',id:bot.id,team:2,difficulty:'hard'});room=await b.next('room',r=>r.bots[0]?.difficulty==='hard');assert.equal(room.bots[0].team,2);
  b.send({type:'configure',color:bot.color});assert.equal((await b.next('error')).code,'BAD_COLOR');const c=await client(url);c.send({type:'join',name:'C',code:aId.code});assert.equal((await c.next('error')).code,'FULL');a.send({type:'bot_remove',id:bot.id});await b.next('room',r=>r.bots.length===0);a.ws.close();b.ws.close();c.ws.close();
  }finally{await app.close()}
+});
+
+test('disconnected lobby player can resume reserved slot; token is private and room settings persist', async () => {
+ const app=createLobbyServer({reconnectMs:800});await new Promise(r=>app.server.listen(0,'127.0.0.1',r));
+ try{const url=`ws://127.0.0.1:${app.server.address().port}/lobby`,a=await client(url),b=await client(url);a.send({type:'create',name:'A',password:'test'});const aj=await a.next('joined');assert.match(aj.resumeToken,/^[a-f0-9]{64}$/);await a.next('room');b.send({type:'join',name:'B',code:aj.code,password:'test'});const bj=await b.next('joined');await a.next('room',r=>r.players.length===2);await b.next('room');b.send({type:'configure',position:2,team:5});await a.next('room',r=>r.players.some(p=>p.id===bj.id&&p.position===2));b.ws.close();const offline=await a.next('room',r=>r.players.some(p=>p.id===bj.id&&!p.connected));assert(!JSON.stringify(offline).includes(bj.resumeToken));
+ const bad=await client(url);bad.send({type:'resume',code:aj.code,token:'0'.repeat(64)});assert.equal((await bad.next('error')).code,'RESUME_NOT_FOUND');const resumed=await client(url);resumed.send({type:'resume',code:aj.code,token:bj.resumeToken});assert.equal((await resumed.next('joined')).id,bj.id);let room=await a.next('room',r=>r.players.some(p=>p.id===bj.id&&p.connected));assert.equal(room.players.find(p=>p.id===bj.id).team,5);assert.equal(room.players.find(p=>p.id===bj.id).position,2);bad.send({type:'resume',code:aj.code,token:bj.resumeToken});assert.equal((await bad.next('error')).code,'RESUME_ACTIVE');resumed.send({type:'leave'});await resumed.next('left');bad.send({type:'resume',code:aj.code,token:bj.resumeToken});assert.equal((await bad.next('error')).code,'RESUME_NOT_FOUND');for(const x of [a,b,bad,resumed])x.ws.close();
+ }finally{await app.close()}
+});
+
+test('reservation expires and frees a slot', async () => {
+ const app=createLobbyServer({reconnectMs:40});await new Promise(r=>app.server.listen(0,'127.0.0.1',r));try{const url=`ws://127.0.0.1:${app.server.address().port}/lobby`,a=await client(url),b=await client(url);a.send({type:'create',name:'A'});const aj=await a.next('joined');await a.next('room');b.send({type:'join',code:aj.code,name:'B'});const bj=await b.next('joined');await a.next('room',r=>r.players.length===2);b.ws.close();await a.next('room',r=>r.players.length===1);const c=await client(url);c.send({type:'resume',code:aj.code,token:bj.resumeToken});assert.equal((await c.next('error')).code,'RESUME_NOT_FOUND');for(const x of [a,b,c])x.ws.close();}finally{await app.close()}
+});
+
+test('host is reserved while offline and transfers only after expiry', async () => {
+ const app=createLobbyServer({reconnectMs:100});await new Promise(r=>app.server.listen(0,'127.0.0.1',r));
+ try{const url=`ws://127.0.0.1:${app.server.address().port}/lobby`,a=await client(url),b=await client(url);a.send({type:'create',name:'A'});const aj=await a.next('joined');await a.next('room');b.send({type:'join',name:'B',code:aj.code});const bj=await b.next('joined');await b.next('room',r=>r.players.length===2);a.ws.close();let offline=await b.next('room',r=>r.players.some(p=>p.id===aj.id&&!p.connected));assert.equal(offline.host,aj.id);b.send({type:'bot_add'});assert.equal((await b.next('error')).code,'NOT_HOST');let expired=await b.next('room',r=>r.players.length===1);assert.equal(expired.host,bj.id);b.ws.close();}finally{await app.close()}
 });
