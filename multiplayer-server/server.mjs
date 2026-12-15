@@ -27,7 +27,7 @@ export function createLobbyServer({ maxRooms = 128, reconnectMs = 120000 } = {})
     const snapshot = { type: 'room', code: room.code, host: room.host,
       players: [...room.players.values()].map(p => ({ id: p.id, name: p.name, position: p.position, team: p.team, army: p.army, color: p.color, ready: p.ready, connected: !!p.ws })),
       bots: [...room.bots.values()].map(b => ({...b})),
-      maxPlayers: 3, mode: 'free-for-all', gameplayAvailable: false };
+      maxPlayers: 6, maxBots: 4, positionsAvailable: 3, mode: 'free-for-all', gameplayAvailable: false };
     for (const player of room.players.values()) send(player.ws, snapshot);
   };
   const removePlayer = (room, player) => {
@@ -105,7 +105,8 @@ export function createLobbyServer({ maxRooms = 128, reconnectMs = 120000 } = {})
         if (!room) { error(ws, 'NOT_IN_ROOM', 'Спочатку приєднайтесь до кімнати.'); return; }
         if (room.host !== ws.playerId) { error(ws, 'NOT_HOST', 'Керувати ботами може лише власник.'); return; }
         if (msg.type === 'bot_add') {
-          if (members(room).length >= 3) { error(ws, 'FULL', 'У кімнаті немає вільних місць.'); return; }
+          if (room.bots.size >= 4) { error(ws, 'BOT_LIMIT', 'Максимум чотири боти.'); return; }
+          if (members(room).length >= 6) { error(ws, 'FULL', 'У кімнаті немає вільних місць.'); return; }
           const id = randomBytes(8).toString('hex');
           const used = new Set(members(room).map(p => p.position));
           const team = [1,2,3,4,5,6].find(n => !members(room).some(p => p.team === n));
@@ -148,7 +149,7 @@ export function createLobbyServer({ maxRooms = 128, reconnectMs = 120000 } = {})
       } else {
         const code = typeof msg.code === 'string' ? msg.code.trim().toUpperCase() : '';
         if (!/^[0-9A-F]{8}$/.test(code) || !(room = rooms.get(code))) { error(ws, 'NOT_FOUND', 'Кімнату не знайдено.'); return; }
-        if (members(room).length >= 3) { error(ws, 'FULL', 'Кімната вже заповнена.'); return; }
+        if (members(room).length >= 6) { error(ws, 'FULL', 'Кімната вже заповнена.'); return; }
         if (room.password && password !== room.password) { error(ws, 'PASSWORD_REQUIRED', password ? 'Неправильний пароль кімнати.' : 'Для цієї кімнати потрібен пароль.'); return; }
       }
       clearReady(room); ws.roomCode = room.code; const resumeToken = randomBytes(32).toString('hex'); room.players.set(ws.playerId, { id: ws.playerId, name, ws, position: null, team: [1,2,3,4,5,6].find(n => !members(room).some(p => p.team === n)) ?? 1, army: 'ukraine', color: freeColor(room), ready: false, resumeToken, expiresAt: null, expiryTimer: null });

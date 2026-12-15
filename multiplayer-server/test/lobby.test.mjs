@@ -37,7 +37,8 @@ test('three-player free-for-all lobby enforces room limits and never pretends ga
     await a.next('room', r => r.players.length === 2);
     c.send({type:'join',code:joined.code.toLowerCase(),name:'Гравець 3'}); await c.next('joined');
     const full = await a.next('room', r => r.players.length === 3);
-    assert.equal(full.gameplayAvailable, false); assert.equal(full.maxPlayers,3);
+    assert.equal(full.gameplayAvailable, false); assert.equal(full.maxPlayers,6);
+    for(let i=0;i<3;i++) {a.send({type:'bot_add'});await a.next('room',r=>r.bots.length===i+1);}
     d.send({type:'join',code:joined.code,name:'Четвертий'}); assert.equal((await d.next('error')).code,'FULL');
     b.send({type:'start'}); assert.equal((await b.next('error')).code,'NOT_HOST');
     a.send({type:'start'}); assert.equal((await a.next('error')).code,'GAMEPLAY_NOT_READY');
@@ -102,7 +103,7 @@ test('host manages bots, unique colors and positions, readiness resets', async (
  try{const url=`ws://127.0.0.1:${app.server.address().port}/lobby`,a=await client(url),b=await client(url);a.send({type:'create',name:'A'});const aId=(await a.next('joined'));await a.next('room');b.send({type:'join',name:'B',code:aId.code});const bId=await b.next('joined');await a.next('room',r=>r.players.length===2);await b.next('room');
  b.send({type:'bot_add'});assert.equal((await b.next('error')).code,'NOT_HOST');a.send({type:'configure',ready:true,position:1});await a.next('room',r=>r.players.find(p=>p.id===aId.id).ready);a.send({type:'bot_add'});let room=await b.next('room',r=>r.bots.length===1);let bot=room.bots[0];assert.equal(room.players.find(p=>p.id===aId.id).ready,false);assert.notEqual(bot.position,1);assert.equal(new Set([...room.players,bot].map(p=>p.color)).size,3);
  b.send({type:'bot_configure',id:bot.id,difficulty:'hard'});assert.equal((await b.next('error')).code,'NOT_HOST');a.send({type:'bot_configure',id:bot.id,position:1});assert.equal((await a.next('error')).code,'POSITION_TAKEN');a.send({type:'bot_configure',id:bot.id,team:2,difficulty:'hard'});room=await b.next('room',r=>r.bots[0]?.difficulty==='hard');assert.equal(room.bots[0].team,2);
- b.send({type:'configure',color:bot.color});assert.equal((await b.next('error')).code,'BAD_COLOR');const c=await client(url);c.send({type:'join',name:'C',code:aId.code});assert.equal((await c.next('error')).code,'FULL');a.send({type:'bot_remove',id:bot.id});await b.next('room',r=>r.bots.length===0);a.ws.close();b.ws.close();c.ws.close();
+ b.send({type:'configure',color:bot.color});assert.equal((await b.next('error')).code,'BAD_COLOR');for(let i=2;i<=4;i++){a.send({type:'bot_add'});await a.next('room',r=>r.bots.length===i)} const c=await client(url);c.send({type:'join',name:'C',code:aId.code});assert.equal((await c.next('error')).code,'FULL');a.send({type:'bot_remove',id:bot.id});await b.next('room',r=>r.bots.length===3);a.ws.close();b.ws.close();c.ws.close();
  }finally{await app.close()}
 });
 
@@ -120,4 +121,8 @@ test('reservation expires and frees a slot', async () => {
 test('host is reserved while offline and transfers only after expiry', async () => {
  const app=createLobbyServer({reconnectMs:100});await new Promise(r=>app.server.listen(0,'127.0.0.1',r));
  try{const url=`ws://127.0.0.1:${app.server.address().port}/lobby`,a=await client(url),b=await client(url);a.send({type:'create',name:'A'});const aj=await a.next('joined');await a.next('room');b.send({type:'join',name:'B',code:aj.code});const bj=await b.next('joined');await b.next('room',r=>r.players.length===2);a.ws.close();let offline=await b.next('room',r=>r.players.some(p=>p.id===aj.id&&!p.connected));assert.equal(offline.host,aj.id);b.send({type:'bot_add'});assert.equal((await b.next('error')).code,'NOT_HOST');let expired=await b.next('room',r=>r.players.length===1);assert.equal(expired.host,bj.id);b.ws.close();}finally{await app.close()}
+});
+
+test('four bots allowed for future six-player rooms; current map still has three positions', async () => {
+ const app=createLobbyServer();await new Promise(r=>app.server.listen(0,'127.0.0.1',r));try{const url=`ws://127.0.0.1:${app.server.address().port}/lobby`,a=await client(url);a.send({type:'create',name:'A'});await a.next('joined');await a.next('room');let room;for(let i=1;i<=4;i++){a.send({type:'bot_add'});room=await a.next('room',r=>r.bots.length===i)}assert.equal(room.maxPlayers,6);assert.equal(room.maxBots,4);assert.equal(room.positionsAvailable,3);assert.equal(room.bots.filter(b=>b.position===null).length,1);assert.equal(new Set(room.bots.map(b=>b.color)).size,4);a.send({type:'bot_add'});assert.equal((await a.next('error')).code,'BOT_LIMIT');a.send({type:'configure',position:4});assert.equal((await a.next('error')).code,'BAD_POSITION');a.ws.close()}finally{await app.close()}
 });
