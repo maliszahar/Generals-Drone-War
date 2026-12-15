@@ -95,9 +95,10 @@ export function createLobbyServer({ maxRooms = 128 } = {}) {
             if (msg.position !== undefined && msg.position !== null && (!Number.isInteger(msg.position) || msg.position < 1 || msg.position > 3)) { error(ws, 'BAD_POSITION', 'Виберіть місце від 1 до 3.'); return; }
             if (msg.position != null && members(room).some(p => p.id !== bot.id && p.position === msg.position)) { error(ws, 'POSITION_TAKEN', 'Це місце вже зайняте.'); publish(room); return; }
             if (msg.team !== undefined && (!Number.isInteger(msg.team) || msg.team < 1 || msg.team > 6)) { error(ws, 'BAD_TEAM', 'Номер команди має бути від 1 до 6.'); return; }
+            if (msg.army !== undefined && msg.army !== 'ukraine') { error(ws, 'BAD_ARMY', 'Поки доступна лише Україна.'); return; }
             if (msg.difficulty !== undefined && !['easy','normal','hard'].includes(msg.difficulty)) { error(ws, 'BAD_DIFFICULTY', 'Невірна складність.'); return; }
             if (msg.color !== undefined && (!colors.includes(msg.color) || members(room).some(p => p.id !== bot.id && p.color === msg.color))) { error(ws, 'BAD_COLOR', 'Колір уже зайнятий.'); publish(room); return; }
-            for (const key of ['position','team','difficulty','color']) if (msg[key] !== undefined) bot[key] = msg[key];
+            for (const key of ['position','team','difficulty','color','army']) if (msg[key] !== undefined) bot[key] = msg[key];
           }
         }
         clearReady(room); publish(room); return;

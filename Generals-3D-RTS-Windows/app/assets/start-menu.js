@@ -52,13 +52,19 @@
   function renderBots(message) {
     const container=panel.querySelector('#lan-bots'), opened=new Set([...container.querySelectorAll('details[open]')].map(el=>el.dataset.bot));container.replaceChildren();const isHost=message.host===myPlayerId, all=message.players.concat(message.bots);
     for(const bot of message.bots){
-      const box=document.createElement('details');box.className='lan-bot';box.dataset.bot=bot.id;box.open=opened.has(bot.id);
-      const title=document.createElement('summary');title.textContent='AI · команда '+bot.team+' · місце '+(bot.position || '—');box.append(title);
-      const fields=[['position','Місце',[['','Не вибрано'],['1','1'],['2','2'],['3','3']]],['team','Команда',[1,2,3,4,5,6].map(n=>[String(n),String(n)])],['difficulty','Складність',[['easy','Легкий'],['normal','Середній'],['hard','Складний']]],['color','Колір',Object.entries(colorNames)]];
-      for(const [key,label,options] of fields){const row=document.createElement('label');row.className='lan-preview-row';const span=document.createElement('span');span.textContent=label;const select=document.createElement('select');select.dataset.botId=bot.id;select.dataset.botField=key;select.disabled=!isHost;for(const [v,text] of options){const opt=document.createElement('option');opt.value=v;opt.textContent=text;if(key==='position'&&v&&all.some(p=>p.id!==bot.id&&p.position===Number(v)))opt.disabled=true;if(key==='color'&&all.some(p=>p.id!==bot.id&&p.color===v))opt.disabled=true;select.append(opt)}select.value=bot[key] == null ? '' : String(bot[key]);row.append(span,select);box.append(row)}
-      const remove=document.createElement('button');remove.type='button';remove.dataset.botRemove=bot.id;remove.textContent='ПРИБРАТИ БОТА';remove.disabled=!isHost;box.append(remove);container.append(box);
+      const box=document.createElement(isHost?'details':'div');box.className='lan-bot';box.dataset.bot=bot.id;if(isHost)box.open=opened.has(bot.id);
+      const title=document.createElement(isHost?'summary':'div');title.className='lan-bot-summary';
+      const text=document.createElement('span');text.textContent='AI · команда '+bot.team+' · місце '+(bot.position || '—')+' · '+({easy:'Легкий',normal:'Середній',hard:'Складний'}[bot.difficulty] || '—');
+      const dot=document.createElement('span');dot.className='lan-bot-color-dot';dot.style.backgroundColor=colorValues[bot.color] || '#777';dot.title=colorNames[bot.color] || 'Колір';dot.setAttribute('aria-label',dot.title);title.append(text,dot);box.append(title);
+      if(!isHost){container.append(box);continue;}
+      const fields=[['position','Місце',[['','Не вибрано'],['1','1'],['2','2'],['3','3']]],['team','Команда',[1,2,3,4,5,6].map(n=>[String(n),String(n)])],['army','Армія',[['ukraine','Україна']]],['difficulty','Складність',[['easy','Легкий'],['normal','Середній'],['hard','Складний']]]];
+      for(const [key,label,options] of fields){const row=document.createElement('label');row.className='lan-preview-row';const span=document.createElement('span');span.textContent=label;const select=document.createElement('select');select.dataset.botId=bot.id;select.dataset.botField=key;for(const [v,text] of options){const opt=document.createElement('option');opt.value=v;opt.textContent=text;if(key==='position'&&v&&all.some(p=>p.id!==bot.id&&p.position===Number(v)))opt.disabled=true;select.append(opt)}select.value=bot[key] == null ? '' : String(bot[key]);row.append(span,select);box.append(row)}
+      const colorRow=document.createElement('div');colorRow.className='lan-preview-row lan-color-row';const colorLabel=document.createElement('span');colorLabel.textContent='Колір';const palette=document.createElement('div');palette.className='lan-bot-colors';palette.setAttribute('role','group');palette.setAttribute('aria-label','Колір бота');
+      for(const [color,name] of Object.entries(colorNames)){const swatch=document.createElement('button');swatch.type='button';swatch.dataset.botColor=color;swatch.dataset.botId=bot.id;swatch.title=name;swatch.setAttribute('aria-label',name);swatch.setAttribute('aria-pressed',color===bot.color?'true':'false');swatch.style.backgroundColor=colorValues[color];swatch.disabled=all.some(p=>p.id!==bot.id&&p.color===color);swatch.classList.toggle('selected',color===bot.color);palette.append(swatch)}colorRow.append(colorLabel,palette);box.append(colorRow);
+      const remove=document.createElement('button');remove.type='button';remove.dataset.botRemove=bot.id;remove.textContent='ПРИБРАТИ БОТА';box.append(remove);container.append(box);
     }
   }
+
   function quitGame() {
     if (!window.confirm('Вийти з гри?')) return;
     closeLobby();
@@ -84,6 +90,7 @@
       if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(()=>{output.textContent=success}).catch(()=>{output.textContent=fallback()?success:'Не вдалося скопіювати. Перепиши дані вручну.'});
       else output.textContent=fallback()?success:'Не вдалося скопіювати. Перепиши дані вручну.';
     }
+    if (button.dataset.botColor && button.dataset.botId && lobbySocket?.readyState === WebSocket.OPEN) lobbySocket.send(JSON.stringify({type:'bot_configure',id:button.dataset.botId,color:button.dataset.botColor}));
     if (button.dataset.color && lobbySocket?.readyState === WebSocket.OPEN) lobbySocket.send(JSON.stringify({type:'configure',color:button.dataset.color}));
     if (button.dataset.action === 'lan-ready' && lobbySocket?.readyState === WebSocket.OPEN) lobbySocket.send(JSON.stringify({type:'configure',ready:!myReady}));
     if (button.dataset.action === 'lan-bot-add' && lobbySocket?.readyState === WebSocket.OPEN) lobbySocket.send(JSON.stringify({type:'bot_add'}));
