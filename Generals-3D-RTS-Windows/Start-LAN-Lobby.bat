@@ -1,6 +1,6 @@
 @echo off
 cd /d "%~dp0LAN-Lobby"
-title Steppe Frontier - experimental LAN lobby
+title Steppe Frontier - LAN lobby and battle relay
 node -v >nul 2>nul
 if errorlevel 1 (
   echo Node.js 20 or newer is required to run the experimental lobby.
@@ -21,7 +21,7 @@ echo Find this computer's IPv4 address below and give it to players on your LAN:
 ipconfig | findstr /i "IPv4"
 echo.
 echo The firewall may ask to allow Node.js on your private network.
-echo This is a lobby only: multiplayer combat is not implemented.
+echo Keep this server window open during the whole LAN battle: the host game runs the simulation.
 echo Keep this window open while using the lobby.
 node server.mjs
 pause

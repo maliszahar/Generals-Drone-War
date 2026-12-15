@@ -3,69 +3,378 @@ import { randomBytes } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import { fileURLToPath } from 'node:url';
 import { networkInterfaces } from 'node:os';
+import fs from 'node:fs';
+import path from 'node:path';
 
-// Lobby foundation only: explicitly refuses starting a match until synchronization exists.
-export function createLobbyServer({ maxRooms = 128, reconnectMs = 120000 } = {}) {
+// LAN lobby + host-authoritative match relay.
+// The server never simulates the battle. The room owner ("host") runs the real
+// local game simulation, uploads compact view snapshots for the other players
+// and checkpoints for its own reconnect. The server assigns each participant a
+// side (0 = host's team, 1 = the opposing team), relays commands to the host
+// and reserves seats for reconnectMs (at least 2 minutes) after a disconnect.
+
+const MAX_LOBBY_PAYLOAD = 1024;
+const MAX_BATTLE_PAYLOAD = 524288;
+const MATCH_VIEW_LIMIT = 140000; // serialized JSON characters
+const MATCH_CHECKPOINT_LIMIT = 600000;
+const COMMAND_LIMIT = 16000;
+const POSITIONS_AVAILABLE = 3;
+
+export function createLobbyServer({
+  maxRooms = 128,
+  reconnectMs = 120000,
+  allowExperimentalBridge = false,
+  persistPath = null,
+} = {}) {
+  if (!Number.isFinite(reconnectMs) || reconnectMs < 1) throw new TypeError('reconnectMs must be positive');
+  const effectiveReconnectMs = Math.max(reconnectMs, 1);
   const rooms = new Map();
-  const colors = ['blue','red','green','yellow','purple','orange'];
+  const colors = ['blue', 'red', 'green', 'yellow', 'purple', 'orange'];
   const members = room => [...room.players.values(), ...room.bots.values()];
   const clearReady = room => { for (const p of room.players.values()) p.ready = false; };
   const freeColor = room => colors.find(c => !members(room).some(p => p.color === c));
+  const hostAddresses = () => [...new Set(Object.values(networkInterfaces()).flat()
+    .filter(info => info && info.family === 'IPv4' && !info.internal)
+    .map(info => info.address))];
+
+  // ---------------------------------------------------------------------------
+  // Optional disk persistence (rooms, reserved seats, active match checkpoints).
+  // Written atomically with a small debounce. Password is intentionally not
+  // persisted; it is only needed to join a lobby room before a match starts.
+  // ---------------------------------------------------------------------------
+  let persistTimer = null;
+  function serializeState() {
+    return {
+      v: 1,
+      rooms: [...rooms.values()].map(room => ({
+        code: room.code,
+        host: room.host,
+        players: [...room.players.values()].map(p => ({
+          id: p.id, name: p.name, position: p.position, team: p.team, army: p.army,
+          color: p.color, resumeToken: p.resumeToken,
+          connected: !!p.ws, expiresAt: p.ws ? null : p.expiresAt,
+        })),
+        bots: [...room.bots.values()],
+        match: room.match ? {
+          id: room.match.id, startedAt: room.match.startedAt,
+          sides: room.match.sides, participants: [...room.match.participants],
+          lastView: room.match.lastView, lastViewSeq: room.match.lastViewSeq,
+          checkpoint: room.match.checkpoint, checkpointSeq: room.match.checkpointSeq,
+        } : null,
+      })),
+    };
+  }
+  function writePersistedNow() {
+    if (!persistPath) return;
+    try {
+      const tmp = `${persistPath}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(serializeState()));
+      fs.renameSync(tmp, persistPath);
+    } catch (err) {
+      console.error('Could not persist lobby state:', err.message);
+    }
+  }
+  function schedulePersist() {
+    if (!persistPath || persistTimer) return;
+    persistTimer = setTimeout(() => { persistTimer = null; writePersistedNow(); }, 300);
+    persistTimer.unref?.();
+  }
+  function scheduleExpiry(room, player) {
+    if (player.expiryTimer) clearTimeout(player.expiryTimer);
+    const remaining = Math.max(0, (player.expiresAt || 0) - Date.now());
+    player.expiryTimer = setTimeout(() => {
+      if (!player.ws) expirePlayer(room, player);
+    }, remaining);
+    player.expiryTimer.unref?.();
+  }
+  function restorePersisted() {
+    if (!persistPath || !fs.existsSync(persistPath)) return;
+    let data;
+    try { data = JSON.parse(fs.readFileSync(persistPath, 'utf8')); } catch { return; }
+    if (!data || data.v !== 1 || !Array.isArray(data.rooms)) return;
+    const now = Date.now();
+    for (const src of data.rooms) {
+      if (!src || typeof src.code !== 'string' || !/^[0-9A-F]{8}$/.test(src.code)) continue;
+      const room = { code: src.code, host: src.host, password: '', players: new Map(), bots: new Map(), match: null };
+      for (const b of Array.isArray(src.bots) ? src.bots : []) {
+        if (b && typeof b.id === 'string') room.bots.set(b.id, { ...b });
+      }
+      if (src.match && typeof src.match.id === 'string' && Array.isArray(src.match.sides)) {
+        room.match = {
+          id: src.match.id, startedAt: src.match.startedAt || now,
+          sides: src.match.sides,
+          participants: new Map(Array.isArray(src.match.participants) ? src.match.participants : []),
+          lastView: src.match.lastView || null, lastViewSeq: src.match.lastViewSeq || 0,
+          checkpoint: src.match.checkpoint || null, checkpointSeq: src.match.checkpointSeq || 0,
+        };
+      }
+      let alive = 0;
+      for (const p of Array.isArray(src.players) ? src.players : []) {
+        if (!p || typeof p.id !== 'string' || typeof p.resumeToken !== 'string') continue;
+        // Everyone is offline after a server restart. Give each player a fresh
+        // reconnect window instead of dropping their seat immediately.
+        const expiresAt = now + effectiveReconnectMs;
+        const player = {
+          id: p.id, name: String(p.name || 'Гравець').slice(0, 24), ws: null,
+          position: p.position ?? null, team: Number.isInteger(p.team) ? p.team : 1,
+          army: 'ukraine', color: colors.includes(p.color) ? p.color : 'blue',
+          ready: false, resumeToken: p.resumeToken, expiresAt, expiryTimer: null,
+        };
+        room.players.set(player.id, player);
+        scheduleExpiry(room, player);
+        alive++;
+      }
+      if (room.host && !room.players.has(room.host) && room.players.size > 0) {
+        room.host = room.players.keys().next().value;
+      }
+      if (!alive) continue;
+      if (room.match) {
+        // Drop participants whose seats already vanished.
+        for (const [id] of room.match.participants) if (!room.players.has(id)) room.match.participants.delete(id);
+      }
+      rooms.set(room.code, room);
+    }
+  }
+
   const server = createServer((req, res) => {
     if (req.method === 'GET' && req.url === '/health') {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-      res.end(JSON.stringify({ service: 'steppe-lobby', onlineMatches: false }));
+      res.end(JSON.stringify({
+        service: 'steppe-lobby',
+        onlineMatches: true,
+        mode: 'lan-host-authoritative',
+        maxUnitsPerCommand: 32,
+      }));
     } else {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Not found');
     }
   });
-  const wss = new WebSocketServer({ server, path: '/lobby', maxPayload: 1024, perMessageDeflate: false });
+  const wss = new WebSocketServer({
+    server,
+    path: '/lobby',
+    maxPayload: allowExperimentalBridge ? Math.max(MAX_BATTLE_PAYLOAD, 131072) : MAX_BATTLE_PAYLOAD,
+    perMessageDeflate: false,
+  });
   const send = (ws, message) => { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message)); };
   const error = (ws, code, message) => send(ws, { type: 'error', code, message });
+  const publicMatch = room => room.match ? {
+    id: room.match.id,
+    startedAt: room.match.startedAt,
+    host: room.host,
+    sides: room.match.sides,
+    participants: [...room.match.participants].map(([id, side]) => ({ id, side })),
+    reconnectMs: effectiveReconnectMs,
+  } : null;
   const publish = (room) => {
-    const snapshot = { type: 'room', code: room.code, host: room.host,
-      players: [...room.players.values()].map(p => ({ id: p.id, name: p.name, position: p.position, team: p.team, army: p.army, color: p.color, ready: p.ready, connected: !!p.ws })),
-      bots: [...room.bots.values()].map(b => ({...b})),
-      maxPlayers: 6, maxBots: 4, positionsAvailable: 3, mode: 'free-for-all', gameplayAvailable: false };
+    const snapshot = {
+      type: 'room', code: room.code, host: room.host,
+      players: [...room.players.values()].map(p => ({
+        id: p.id, name: p.name, position: p.position, team: p.team, army: p.army,
+        color: p.color, ready: p.ready, connected: !!p.ws,
+      })),
+      bots: [...room.bots.values()].map(b => ({ ...b })),
+      maxPlayers: 6, maxBots: 4, positionsAvailable: POSITIONS_AVAILABLE,
+      mode: 'lan-host-authoritative', gameplayAvailable: true,
+      match: publicMatch(room),
+    };
     for (const player of room.players.values()) send(player.ws, snapshot);
   };
-  const removePlayer = (room, player) => {
-    if (player.expiryTimer) { clearTimeout(player.expiryTimer); player.expiryTimer = null; }
-    room.players.delete(player.id); clearReady(room);
-    if (room.players.size === 0) { rooms.delete(room.code); return; }
-    if (room.host === player.id) room.host = room.players.keys().next().value;
+  const notifyMatch = (room, message, exceptId = null) => {
+    if (!room.match) return;
+    for (const p of room.players.values()) {
+      if (p.id !== exceptId && room.match.participants.has(p.id)) send(p.ws, message);
+    }
+  };
+  const abortMatch = (room, reason) => {
+    if (!room.match) return;
+    room.match = null;
+    clearReady(room);
+    for (const p of room.players.values()) send(p.ws, { type: 'match_aborted', reason });
     publish(room);
+    schedulePersist();
+  };
+  function expirePlayer(room, player) {
+    if (room.match) {
+      const wasHost = room.host === player.id;
+      const side = room.match.participants.get(player.id);
+      if (wasHost) {
+        removePlayer(room, player, { keepMatch: true });
+        abortMatch(room, 'HOST_TIMEOUT');
+        return;
+      }
+      if (side !== undefined) {
+        removePlayer(room, player, { keepMatch: true });
+        notifyMatch(room, { type: 'participant_expired', id: player.id, side });
+        schedulePersist();
+        return;
+      }
+    }
+    removePlayer(room, player);
+  }
+  const removePlayer = (room, player, { keepMatch = false } = {}) => {
+    if (player.expiryTimer) { clearTimeout(player.expiryTimer); player.expiryTimer = null; }
+    room.players.delete(player.id);
+    if (room.match) {
+      room.match.participants.delete(player.id);
+      for (const side of room.match.sides) {
+        if (Array.isArray(side.members)) side.members = side.members.filter(id => id !== player.id);
+      }
+    }
+    clearReady(room);
+    if (room.players.size === 0) {
+      rooms.delete(room.code);
+      schedulePersist();
+      return;
+    }
+    if (room.host === player.id) {
+      if (room.match && !keepMatch) {
+        room.host = room.players.keys().next().value;
+        abortMatch(room, 'HOST_LEFT');
+        return;
+      }
+      room.host = room.players.keys().next().value;
+    }
+    publish(room);
+    schedulePersist();
   };
   const detach = (ws, reserve = false) => {
     const room = rooms.get(ws.roomCode), player = room?.players.get(ws.playerId);
     ws.roomCode = null;
     if (!player || player.ws !== ws) return;
-    if (!reserve || reconnectMs <= 0) { removePlayer(room, player); return; }
+    if (room.debugBridge) { room.debugBridge = null; for (const p of room.players.values()) send(p.ws, { type: 'debug_bridge_closed' }); }
+    if (!reserve || effectiveReconnectMs <= 0) {
+      // Explicit leave: cancel any lobby seat or match seat for that player.
+      const inMatch = !!room.match && room.match.participants.has(player.id);
+      const wasHost = room.host === player.id;
+      removePlayer(room, player, { keepMatch: true });
+      if (inMatch) {
+        if (wasHost) abortMatch(room, 'HOST_LEFT');
+        else notifyMatch(room, { type: 'participant_left', id: player.id });
+      }
+      return;
+    }
     player.ws = null; player.ready = false; clearReady(room);
-    player.expiresAt = Date.now() + reconnectMs;
-    player.expiryTimer = setTimeout(() => { if (!player.ws) removePlayer(room, player); }, reconnectMs);
-    player.expiryTimer.unref(); publish(room);
+    player.expiresAt = Date.now() + effectiveReconnectMs;
+    player.expiryTimer = setTimeout(() => { if (!player.ws) expirePlayer(room, player); }, effectiveReconnectMs);
+    player.expiryTimer.unref?.();
+    if (room.match && room.match.participants.has(player.id)) {
+      notifyMatch(room, { type: 'participant_disconnected', id: player.id, expiresAt: player.expiresAt });
+    }
+    publish(room);
+    schedulePersist();
   };
   const generateCode = () => {
-    let code; do { code = randomBytes(4).toString('hex').toUpperCase(); } while (rooms.has(code));
+    let code;
+    do { code = randomBytes(4).toString('hex').toUpperCase(); } while (rooms.has(code));
     return code;
   };
+  const newMatchId = () => randomBytes(8).toString('hex');
+
+  // ---------------------------------------------------------------------------
+  // Match start: map lobby teams onto the two sides supported by the compiled
+  // game (side 0 = host's team, side 1 = the opposing team).
+  // ---------------------------------------------------------------------------
+  function buildMatch(room) {
+    const humans = [...room.players.values()];
+    const online = humans.filter(p => p.ws);
+    if (humans.length < 2) return { error: ['NEED_PLAYERS', 'Потрібно щонайменше два гравці в кімнаті.'] };
+    if (online.length !== humans.length) return { error: ['PLAYER_OFFLINE', 'Дочекайтеся повернення всіх гравців.'] };
+    if (!humans.every(p => p.ready)) return { error: ['NEED_READY', 'Усі гравці мають підтвердити готовність.'] };
+    const host = room.players.get(room.host);
+    const bots = [...room.bots.values()];
+    const teams = [...new Set([...humans, ...bots].map(m => m.team))];
+    if (teams.length > 2) {
+      return { error: ['TOO_MANY_TEAMS', 'Поточна карта підтримує рівно дві команди (дві сторони). Призначте гравцям і ботам лише два номери команд.'] };
+    }
+    if (teams.length < 2) {
+      return { error: ['NEED_OPPONENT', 'Потрібна друга сторона: інша команда або бот на іншій команді.'] };
+    }
+    const hostTeam = host.team;
+    const otherTeam = teams.find(t => t !== hostTeam);
+    const hostSideHumans = humans.filter(p => p.team === hostTeam);
+    const otherSideHumans = humans.filter(p => p.team === otherTeam);
+    const hostSideBots = bots.filter(b => b.team === hostTeam);
+    const otherSideBots = bots.filter(b => b.team === otherTeam);
+    if (hostSideBots.length > 0) {
+      return { error: ['BOTS_ON_HOST_SIDE', 'Боти на стороні власника поки не підтримуються. Призначте ботів іншій команді.'] };
+    }
+    if (otherSideHumans.length > 0 && otherSideBots.length > 0) {
+      return { error: ['BOTS_WITH_HUMANS', 'Боти на стороні, де є людина, поки не підтримуються.'] };
+    }
+    if (otherSideHumans.length === 0 && otherSideBots.length === 0) {
+      return { error: ['NEED_OPPONENT', 'Потрібна друга сторона.'] };
+    }
+    const side1IsAi = otherSideHumans.length === 0;
+    const validPositions = new Set(Array.from({ length: POSITIONS_AVAILABLE }, (_, i) => i + 1));
+    const pickAvailable = (preferred, exclude = new Set()) => {
+      const candidates = Array.isArray(preferred) ? preferred : [preferred];
+      for (const n of candidates) if (validPositions.has(n) && !exclude.has(n)) return n;
+      return [...validPositions].find(n => !exclude.has(n)) ?? 1;
+    };
+    const side0Site = pickAvailable(host.position);
+    const side1Preferred = side1IsAi
+      ? otherSideBots.map(b => b.position)
+      : otherSideHumans.map(p => p.position);
+    const side1Site = pickAvailable(side1Preferred, new Set([side0Site]));
+    const matchId = newMatchId();
+    const aiDifficulty = side1IsAi
+      ? (otherSideBots.find(b => ['easy', 'normal', 'hard'].includes(b.difficulty))?.difficulty ?? 'normal')
+      : null;
+    const sides = [
+      {
+        index: 0, team: hostTeam, site: side0Site, ai: false, difficulty: null,
+        members: hostSideHumans.map(p => p.id),
+        bots: [],
+      },
+      {
+        index: 1, team: otherTeam, site: side1Site, ai: side1IsAi, difficulty: aiDifficulty,
+        members: otherSideHumans.map(p => p.id),
+        bots: otherSideBots.map(b => ({ id: b.id, name: b.name, difficulty: b.difficulty, color: b.color })),
+      },
+    ];
+    const participants = new Map();
+    for (const p of hostSideHumans) participants.set(p.id, 0);
+    for (const p of otherSideHumans) participants.set(p.id, 1);
+    return {
+      match: {
+        id: matchId, startedAt: Date.now(), sides, participants,
+        lastView: null, lastViewSeq: 0, checkpoint: null, checkpointSeq: 0,
+      },
+      side1IsAi,
+    };
+  }
+
+  // Validate and execute host-reported match traffic carefully. The host still
+  // validates commands itself against its authoritative simulation.
+  const isFiniteCoord = n => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= 10000;
+  const validIdList = list => Array.isArray(list) && list.length >= 1 && list.length <= 32
+    && new Set(list).size === list.length
+    && list.every(id => Number.isSafeInteger(id) && id >= 1);
+  const validEntityRef = ref => typeof ref === 'string' && /^(unit|building):[1-9][0-9]{0,14}$/.test(ref);
+
   wss.on('connection', ws => {
     ws.playerId = randomBytes(8).toString('hex');
     ws.roomCode = null;
     ws.isAlive = true;
     ws.on('pong', () => { ws.isAlive = true; });
-    let windowStart = Date.now(), count = 0;
-    ws.on('message', (data, binary) => {
+    const rate = { lobby: { start: Date.now(), count: 0 }, match: { start: Date.now(), count: 0 } };
+    const checkRate = (ws, key, limit) => {
       const now = Date.now();
-      if (now - windowStart >= 10000) { windowStart = now; count = 0; }
-      if (++count > 40) { ws.close(1008, 'Rate limit'); return; }
+      const bucket = rate[key];
+      if (now - bucket.start >= 10000) { bucket.start = now; bucket.count = 0; }
+      return ++bucket.count > limit;
+    };
+    ws.on('message', (data, binary) => {
       if (binary) { error(ws, 'BAD_MESSAGE', 'Очікується текстове повідомлення.'); return; }
       let msg;
       try { msg = JSON.parse(data.toString()); } catch { error(ws, 'BAD_MESSAGE', 'Невірний формат.'); return; }
       if (!msg || typeof msg !== 'object' || Array.isArray(msg) || typeof msg.type !== 'string') {
         error(ws, 'BAD_MESSAGE', 'Невірний формат.'); return;
+      }
+      const isMatchMessage = msg.type.startsWith('match_');
+      if (checkRate(ws, isMatchMessage ? 'match' : 'lobby', isMatchMessage ? 400 : 40)) {
+        ws.close(1008, 'Rate limit'); return;
       }
       if (msg.type === 'leave') { detach(ws); send(ws, { type: 'left' }); return; }
       if (msg.type === 'resume') {
@@ -75,17 +384,184 @@ export function createLobbyServer({ maxRooms = 128, reconnectMs = 120000 } = {})
         const player = room && /^[a-f0-9]{64}$/.test(token) ? [...room.players.values()].find(p => p.resumeToken === token) : null;
         if (!player) { error(ws, 'RESUME_NOT_FOUND', 'Кімнату або збережене місце не знайдено.'); return; }
         if (player.ws) { error(ws, 'RESUME_ACTIVE', 'Гравець ще підключений. Спробуйте за кілька секунд.'); return; }
-        if (Date.now() >= player.expiresAt) { removePlayer(room, player); error(ws, 'RESUME_EXPIRED', 'Час повернення минув.'); return; }
-        clearTimeout(player.expiryTimer); player.expiryTimer=null; player.expiresAt=null; player.ws=ws;
-        ws.playerId=player.id; ws.roomCode=room.code; clearReady(room);
-        const addresses = room.host === player.id ? [...new Set(Object.values(networkInterfaces()).flat().filter(info => info && info.family === 'IPv4' && !info.internal).map(info => info.address))] : undefined;
-        send(ws, {type:'joined', id:player.id, code:room.code, resumeToken:player.resumeToken, resumed:true, passwordProtected:!!room.password, ...(addresses ? { addresses } : {})}); publish(room); return;
+        if (Date.now() >= player.expiresAt) { expirePlayer(room, player); error(ws, 'RESUME_EXPIRED', 'Час повернення минув.'); return; }
+        clearTimeout(player.expiryTimer); player.expiryTimer = null; player.expiresAt = null; player.ws = ws;
+        ws.playerId = player.id; ws.roomCode = room.code; clearReady(room);
+        const addresses = room.host === player.id ? hostAddresses() : undefined;
+        const match = publicMatch(room);
+        send(ws, {
+          type: 'joined', id: player.id, code: room.code, resumeToken: player.resumeToken,
+          resumed: true, passwordProtected: !!room.password,
+          ...(addresses ? { addresses } : {}),
+          ...(match ? { match } : {}),
+        });
+        if (match) {
+          const side = room.match.participants.get(player.id) ?? 0;
+          const isHost = room.host === player.id;
+          send(ws, {
+            type: 'match_resumed', match, side,
+            lastView: isHost ? null : (room.match.lastView || null),
+            lastViewSeq: room.match.lastViewSeq || 0,
+            checkpoint: isHost ? (room.match.checkpoint || null) : null,
+            checkpointSeq: room.match.checkpointSeq || 0,
+          });
+          for (const p of room.players.values()) {
+            if (p.id !== player.id && room.match.participants.has(p.id)) {
+              send(p.ws, { type: 'participant_resumed', id: player.id, side });
+            }
+          }
+        }
+        publish(room);
+        return;
+      }
+
+      // Isolated test transport only. The packaged server never enables this flag;
+      // it is not a game mode and does not use the real match messages.
+      if (msg.type.startsWith('debug_bridge_')) {
+        if (!allowExperimentalBridge) { error(ws, 'UNKNOWN_TYPE', 'Невідома команда.'); return; }
+        const room = rooms.get(ws.roomCode), player = room?.players.get(ws.playerId);
+        if (!player || player.ws !== ws) { error(ws, 'NOT_IN_ROOM', 'Спочатку приєднайтесь до кімнати.'); return; }
+        if (msg.type === 'debug_bridge_begin') {
+          const online = [...room.players.values()].filter(p => p.ws);
+          if (room.host !== player.id) { error(ws, 'NOT_HOST', 'Лише власник може почати тест.'); return; }
+          if (room.debugBridge || room.bots.size || online.length !== 2 || room.players.size !== 2) { error(ws, 'BAD_TEST_ROOM', 'Для тесту потрібні дві людини без ботів.'); return; }
+          const guest = online.find(p => p.id !== player.id);
+          room.debugBridge = { host: player.id, guest: guest.id };
+          send(player.ws, { type: 'debug_bridge_ready', role: 'host' }); send(guest.ws, { type: 'debug_bridge_ready', role: 'guest' }); return;
+        }
+        const bridge = room.debugBridge;
+        if (!bridge) { error(ws, 'NO_TEST_BRIDGE', 'Тестове з’єднання не працює.'); return; }
+        if (msg.type === 'debug_bridge_snapshot') {
+          if (player.id !== bridge.host) { error(ws, 'NOT_HOST', 'Тільки власник може передати стан.'); return; }
+          const snapshot = msg.snapshot;
+          if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot) || snapshot.version !== 1 || snapshot.purpose !== 'local-diagnostics-only' || !Array.isArray(snapshot.units) || !Array.isArray(snapshot.buildings) || snapshot.units.length > 512 || snapshot.buildings.length > 256) { error(ws, 'BAD_SNAPSHOT', 'Невірний тестовий стан.'); return; }
+          send(room.players.get(bridge.guest)?.ws, { type: 'debug_bridge_snapshot', snapshot }); return;
+        }
+        if (msg.type === 'debug_bridge_command') {
+          if (player.id !== bridge.guest) { error(ws, 'NOT_GUEST', 'Лише другий учасник може надіслати тестовий наказ.'); return; }
+          const c = msg.command;
+          if (!c || typeof c !== 'object' || Array.isArray(c) || !['move', 'attack', 'stop'].includes(c.type) || !Array.isArray(c.units) || c.units.length < 1 || c.units.length > 32 || new Set(c.units).size !== c.units.length || c.units.some(id => typeof id !== 'string' || !/^unit:[1-9][0-9]{0,14}$/.test(id)) || (c.type === 'move' && (!Number.isFinite(c.x) || !Number.isFinite(c.z))) || (c.type === 'attack' && (typeof c.target !== 'string' || !/^(unit|building):[1-9][0-9]{0,14}$/.test(c.target)))) { error(ws, 'BAD_COMMAND', 'Невірний тестовий наказ.'); return; }
+          const command = { type: c.type, units: c.units.slice() }; if (c.type === 'move') { command.x = c.x; command.z = c.z; command.attackMove = c.attackMove === true; } if (c.type === 'attack') command.target = c.target;
+          send(room.players.get(bridge.host)?.ws, { type: 'debug_bridge_command', role: 'enemy', command }); return;
+        }
+        error(ws, 'UNKNOWN_TYPE', 'Невідома команда.'); return;
+      }
+
+      // -----------------------------------------------------------------------
+      // Real match relay messages
+      // -----------------------------------------------------------------------
+      if (isMatchMessage) {
+        const room = rooms.get(ws.roomCode), player = room?.players.get(ws.playerId);
+        if (!player || player.ws !== ws) { error(ws, 'NOT_IN_ROOM', 'Спочатку приєднайтесь до кімнати.'); return; }
+        const match = room.match;
+        if (msg.type === 'match_result') {
+          if (player.id !== room.host) { error(ws, 'NOT_HOST', 'Лише власник симуляції може надсилати стан.'); return; }
+          if (!match) { error(ws, 'NO_MATCH', 'Матч не запущено.'); return; }
+          if (msg.matchId !== undefined && msg.matchId !== match.id) { error(ws, 'BAD_MATCH', 'Невідомий матч.'); return; }
+          const target = room.players.get(msg.target);
+          if (!target || !match.participants.has(target.id)) return;
+          send(target.ws, {
+            type: 'match_command_result', requestId: msg.requestId,
+            ok: msg.ok === true, code: typeof msg.code === 'string' ? msg.code.slice(0, 40) : '',
+          });
+          return;
+        }
+        if (msg.type === 'match_state' || msg.type === 'match_checkpoint' || msg.type === 'match_end') {
+          if (player.id !== room.host) { error(ws, 'NOT_HOST', 'Лише власник симуляції може надсилати стан.'); return; }
+          if (!match) { error(ws, 'NO_MATCH', 'Матч не запущено.'); return; }
+          if (msg.matchId !== match.id) { error(ws, 'BAD_MATCH', 'Невідомий матч.'); return; }
+          if (msg.type === 'match_state') {
+            const view = msg.view;
+            if (!view || typeof view !== 'object' || Array.isArray(view) || view.v !== 1 || !Array.isArray(view.u) || !Array.isArray(view.b) || view.u.length > 1024 || view.b.length > 512 || !Number.isSafeInteger(msg.seq)) { error(ws, 'BAD_STATE', 'Невірний стан матчу.'); return; }
+            if (JSON.stringify(view).length > MATCH_VIEW_LIMIT) { error(ws, 'STATE_TOO_LARGE', 'Стан матчу завеликий.'); return; }
+            match.lastView = view; match.lastViewSeq = msg.seq;
+            const relay = { type: 'match_state', matchId: match.id, seq: msg.seq, view };
+            for (const p of room.players.values()) {
+              if (p.id !== room.host && match.participants.has(p.id)) send(p.ws, relay);
+            }
+            return;
+          }
+          if (msg.type === 'match_checkpoint') {
+            const ck = msg.checkpoint;
+            if (!ck || typeof ck !== 'object' || Array.isArray(ck) || ck.v !== 1 || !Array.isArray(ck.units) || !Array.isArray(ck.buildings) || ck.units.length > 1024 || ck.buildings.length > 512) { error(ws, 'BAD_CHECKPOINT', 'Невірна контрольна точка.'); return; }
+            if (JSON.stringify(ck).length > MATCH_CHECKPOINT_LIMIT) { error(ws, 'CHECKPOINT_TOO_LARGE', 'Контрольна точка завелика.'); return; }
+            match.checkpoint = ck; match.checkpointSeq = Number.isSafeInteger(msg.seq) ? msg.seq : match.checkpointSeq + 1;
+            schedulePersist();
+            return;
+          }
+          if (msg.type === 'match_end') {
+            if (msg.winnerSide !== 0 && msg.winnerSide !== 1) { error(ws, 'BAD_RESULT', 'Невідомий результат.'); return; }
+            const stats = msg.stats && typeof msg.stats === 'object' ? {
+              playerLost: Number.isFinite(msg.stats.playerLost) ? msg.stats.playerLost : 0,
+              enemyDestroyed: Number.isFinite(msg.stats.enemyDestroyed) ? msg.stats.enemyDestroyed : 0,
+              time: Number.isFinite(msg.stats.time) ? msg.stats.time : 0,
+            } : { playerLost: 0, enemyDestroyed: 0, time: 0 };
+            const endMessage = { type: 'match_end', matchId: match.id, winnerSide: msg.winnerSide, stats };
+            room.match = null;
+            clearReady(room);
+            for (const p of room.players.values()) send(p.ws, endMessage);
+            writePersistedNow();
+            publish(room);
+            return;
+          }
+        }
+        if (msg.type === 'match_command') {
+          if (!match) { error(ws, 'NO_MATCH', 'Матч не запущено.'); return; }
+          if (msg.matchId !== match.id) { error(ws, 'BAD_MATCH', 'Невідомий матч.'); return; }
+          const side = match.participants.get(player.id);
+          if (side === undefined) { error(ws, 'NOT_IN_MATCH', 'Ви не є учасником цього бою.'); return; }
+          if (player.id === room.host) { error(ws, 'HOST_LOCAL', 'Власник застосовує свої накази локально.'); return; }
+          const c = msg.command;
+          const raw = JSON.stringify(c ?? null);
+          const requestId = Number.isSafeInteger(msg.requestId) ? msg.requestId : null;
+          if (!c || typeof c !== 'object' || Array.isArray(c) || typeof c.type !== 'string' || raw.length > COMMAND_LIMIT) {
+            send(ws, { type: 'match_command_result', requestId, ok: false, code: 'BAD_COMMAND' });
+            return;
+          }
+          const hostWs = room.players.get(room.host)?.ws;
+          if (!hostWs) {
+            send(ws, { type: 'match_command_result', requestId, ok: false, code: 'HOST_OFFLINE' });
+            return;
+          }
+          // Basic structural validation; the host validates ownership against its
+          // authoritative simulation before applying anything.
+          const okSchema = (() => {
+            switch (c.type) {
+              case 'move': return validIdList(c.units) && isFiniteCoord(c.x) && isFiniteCoord(c.z) && (c.attackMove === undefined || typeof c.attackMove === 'boolean');
+              case 'attack': return validIdList(c.units) && validEntityRef(c.target);
+              case 'stop': return validIdList(c.units);
+              case 'queue_tank': return ['t64bv', 't80bv', 'bulat'].includes(c.kind);
+              case 'queue_crane': return true;
+              case 'queue_infantry': return ['akm', 'pkm', 'rpg7', 'javelin'].includes(c.kind);
+              case 'research': return c.factory === null || c.factory === undefined || (Number.isSafeInteger(c.factory) && c.factory >= 1);
+              case 'build': return ['war_factory', 'barracks', 'bank', 'pillbox_bunker'].includes(c.buildingType)
+                && isFiniteCoord(c.x) && isFiniteCoord(c.z) && isFiniteCoord(c.yaw)
+                && (c.cranes === undefined || (Array.isArray(c.cranes) && c.cranes.length <= 8 && c.cranes.every(id => Number.isSafeInteger(id) && id >= 1)));
+              case 'sell': case 'loan': return Number.isSafeInteger(c.building) && c.building >= 1;
+              case 'rally': return Number.isSafeInteger(c.building) && c.building >= 1 && isFiniteCoord(c.x) && isFiniteCoord(c.z);
+              case 'assign_build': case 'assign_repair': return Array.isArray(c.cranes) && c.cranes.length >= 1 && c.cranes.length <= 8
+                && c.cranes.every(id => Number.isSafeInteger(id) && id >= 1) && Number.isSafeInteger(c.building) && c.building >= 1;
+              case 'ability': {
+                if (!['t64-ammo', 'rpg-ammo', 't64-smoke', 't80-boost'].includes(c.kind) || !validIdList(c.units)) return false;
+                if (c.kind === 't64-ammo') return c.mode === 'bps' || c.mode === 'kombat';
+                if (c.kind === 'rpg-ammo') return c.mode === 'heat' || c.mode === 'thermobaric';
+                return true;
+              }
+              default: return false;
+            }
+          })();
+          if (!okSchema) { send(ws, { type: 'match_command_result', requestId, ok: false, code: 'BAD_COMMAND' }); return; }
+          send(hostWs, { type: 'match_command', from: player.id, side, requestId, command: c });
+          return;
+        }
+        error(ws, 'UNKNOWN_TYPE', 'Невідома команда.'); return;
       }
 
       if (msg.type === 'configure') {
         const room = rooms.get(ws.roomCode), player = room?.players.get(ws.playerId);
         if (!player) { error(ws, 'NOT_IN_ROOM', 'Спочатку приєднайтесь до кімнати.'); return; }
-        if (msg.position !== undefined && msg.position !== null && (!Number.isInteger(msg.position) || msg.position < 1 || msg.position > 3)) { error(ws, 'BAD_POSITION', 'Виберіть місце від 1 до 3.'); return; }
+        if (room.match) { error(ws, 'MATCH_IN_PROGRESS', 'Матч уже триває.'); return; }
+        if (msg.position !== undefined && msg.position !== null && (!Number.isInteger(msg.position) || msg.position < 1 || msg.position > POSITIONS_AVAILABLE)) { error(ws, 'BAD_POSITION', 'Виберіть місце від 1 до 3.'); return; }
         if (msg.team !== undefined && (!Number.isInteger(msg.team) || msg.team < 1 || msg.team > 6)) { error(ws, 'BAD_TEAM', 'Номер команди має бути від 1 до 6.'); return; }
         if (msg.army !== undefined && msg.army !== 'ukraine') { error(ws, 'BAD_ARMY', 'Поки доступна лише Україна.'); return; }
         if (msg.position != null && members(room).some(p => p.id !== player.id && p.position === msg.position)) { error(ws, 'POSITION_TAKEN', 'Це місце вже зайняте. Оберіть вільне.'); publish(room); return; }
@@ -97,42 +573,60 @@ export function createLobbyServer({ maxRooms = 128, reconnectMs = 120000 } = {})
         if (msg.position !== undefined) player.position = msg.position;
         if (msg.team !== undefined) player.team = msg.team;
         if (msg.army !== undefined) player.army = msg.army;
-        publish(room); return;
+        publish(room); schedulePersist(); return;
       }
 
       if (msg.type === 'bot_add' || msg.type === 'bot_configure' || msg.type === 'bot_remove') {
         const room = rooms.get(ws.roomCode);
         if (!room) { error(ws, 'NOT_IN_ROOM', 'Спочатку приєднайтесь до кімнати.'); return; }
+        if (room.match) { error(ws, 'MATCH_IN_PROGRESS', 'Матч уже триває.'); return; }
         if (room.host !== ws.playerId) { error(ws, 'NOT_HOST', 'Керувати ботами може лише власник.'); return; }
         if (msg.type === 'bot_add') {
           if (room.bots.size >= 4) { error(ws, 'BOT_LIMIT', 'Максимум чотири боти.'); return; }
           if (members(room).length >= 6) { error(ws, 'FULL', 'У кімнаті немає вільних місць.'); return; }
           const id = randomBytes(8).toString('hex');
           const used = new Set(members(room).map(p => p.position));
-          const team = [1,2,3,4,5,6].find(n => !members(room).some(p => p.team === n));
-          room.bots.set(id, { id, name: 'Бот', position: [1,2,3].find(n => !used.has(n)) ?? null, team, army: 'ukraine', color: freeColor(room), difficulty:'normal' });
+          const hostTeam = room.players.get(room.host)?.team ?? 1;
+          const team = [1, 2, 3, 4, 5, 6].find(n => n !== hostTeam && !members(room).some(p => p.team === n))
+            ?? [1, 2, 3, 4, 5, 6].find(n => !members(room).some(p => p.team === n)) ?? hostTeam;
+          room.bots.set(id, { id, name: 'Бот', position: [1, 2, 3].find(n => !used.has(n)) ?? null, team, army: 'ukraine', color: freeColor(room), difficulty: 'normal' });
         } else {
           const bot = room.bots.get(msg.id);
           if (!bot) { error(ws, 'BAD_BOT', 'Бота не знайдено.'); return; }
           if (msg.type === 'bot_remove') room.bots.delete(msg.id);
           else {
-            if (msg.position !== undefined && msg.position !== null && (!Number.isInteger(msg.position) || msg.position < 1 || msg.position > 3)) { error(ws, 'BAD_POSITION', 'Виберіть місце від 1 до 3.'); return; }
+            if (msg.position !== undefined && msg.position !== null && (!Number.isInteger(msg.position) || msg.position < 1 || msg.position > POSITIONS_AVAILABLE)) { error(ws, 'BAD_POSITION', 'Виберіть місце від 1 до 3.'); return; }
             if (msg.position != null && members(room).some(p => p.id !== bot.id && p.position === msg.position)) { error(ws, 'POSITION_TAKEN', 'Це місце вже зайняте.'); publish(room); return; }
             if (msg.team !== undefined && (!Number.isInteger(msg.team) || msg.team < 1 || msg.team > 6)) { error(ws, 'BAD_TEAM', 'Номер команди має бути від 1 до 6.'); return; }
             if (msg.army !== undefined && msg.army !== 'ukraine') { error(ws, 'BAD_ARMY', 'Поки доступна лише Україна.'); return; }
-            if (msg.difficulty !== undefined && !['easy','normal','hard'].includes(msg.difficulty)) { error(ws, 'BAD_DIFFICULTY', 'Невірна складність.'); return; }
+            if (msg.difficulty !== undefined && !['easy', 'normal', 'hard'].includes(msg.difficulty)) { error(ws, 'BAD_DIFFICULTY', 'Невірна складність.'); return; }
             if (msg.color !== undefined && (!colors.includes(msg.color) || members(room).some(p => p.id !== bot.id && p.color === msg.color))) { error(ws, 'BAD_COLOR', 'Колір уже зайнятий.'); publish(room); return; }
-            for (const key of ['position','team','difficulty','color','army']) if (msg[key] !== undefined) bot[key] = msg[key];
+            for (const key of ['position', 'team', 'difficulty', 'color', 'army']) if (msg[key] !== undefined) bot[key] = msg[key];
           }
         }
-        clearReady(room); publish(room); return;
+        clearReady(room); publish(room); schedulePersist(); return;
       }
       if (msg.type === 'start') {
         const room = rooms.get(ws.roomCode);
         if (!room) { error(ws, 'NOT_IN_ROOM', 'Спочатку приєднайтесь до кімнати.'); return; }
         if (room.host !== ws.playerId) { error(ws, 'NOT_HOST', 'Запустити може лише власник кімнати.'); return; }
-        if (room.players.size !== 3) { error(ws, 'NEED_THREE', 'Потрібно рівно три гравці.'); return; }
-        error(ws, 'GAMEPLAY_NOT_READY', 'Мережевий бій і синхронізація ще не реалізовані.'); return;
+        if (room.match) { error(ws, 'MATCH_IN_PROGRESS', 'Матч уже триває.'); return; }
+        const built = buildMatch(room);
+        if (built.error) {
+          error(ws, built.error[0], built.error[1]);
+          // Make the validation result visible to the host who pressed start.
+          publish(room);
+          return;
+        }
+        room.match = built.match;
+        for (const p of room.players.values()) p.ready = false;
+        const matchMessage = {
+          type: 'match_start', match: publicMatch(room),
+        };
+        for (const p of room.players.values()) send(p.ws, matchMessage);
+        publish(room);
+        schedulePersist();
+        return;
       }
       if (msg.type !== 'create' && msg.type !== 'join') { error(ws, 'UNKNOWN_TYPE', 'Невідома команда.'); return; }
       if (ws.roomCode) { error(ws, 'ALREADY_IN_ROOM', 'Спочатку залиште поточну кімнату.'); return; }
@@ -145,20 +639,29 @@ export function createLobbyServer({ maxRooms = 128, reconnectMs = 120000 } = {})
       let room;
       if (msg.type === 'create') {
         if (rooms.size >= maxRooms) { error(ws, 'CAPACITY', 'Забагато кімнат.'); return; }
-        const code = generateCode(); room = { code, host: ws.playerId, password, players: new Map(), bots: new Map() }; rooms.set(code, room);
+        const code = generateCode(); room = { code, host: ws.playerId, password, players: new Map(), bots: new Map(), match: null }; rooms.set(code, room);
       } else {
         const code = typeof msg.code === 'string' ? msg.code.trim().toUpperCase() : '';
         if (!/^[0-9A-F]{8}$/.test(code) || !(room = rooms.get(code))) { error(ws, 'NOT_FOUND', 'Кімнату не знайдено.'); return; }
+        if (room.match) { error(ws, 'MATCH_IN_PROGRESS', 'У цій кімнаті вже триває бій. Дочекайтеся його завершення.'); return; }
         if (members(room).length >= 6) { error(ws, 'FULL', 'Кімната вже заповнена.'); return; }
         if (room.password && password !== room.password) { error(ws, 'PASSWORD_REQUIRED', password ? 'Неправильний пароль кімнати.' : 'Для цієї кімнати потрібен пароль.'); return; }
       }
-      clearReady(room); ws.roomCode = room.code; const resumeToken = randomBytes(32).toString('hex'); room.players.set(ws.playerId, { id: ws.playerId, name, ws, position: null, team: [1,2,3,4,5,6].find(n => !members(room).some(p => p.team === n)) ?? 1, army: 'ukraine', color: freeColor(room), ready: false, resumeToken, expiresAt: null, expiryTimer: null });
-      const addresses = msg.type === 'create' ? [...new Set(Object.values(networkInterfaces()).flat().filter(info => info && info.family === 'IPv4' && !info.internal).map(info => info.address))] : undefined;
-      send(ws, { type: 'joined', id: ws.playerId, code: room.code, resumeToken, passwordProtected: !!room.password, ...(addresses ? { addresses } : {}) }); publish(room);
+      clearReady(room); ws.roomCode = room.code;
+      const resumeToken = randomBytes(32).toString('hex');
+      room.players.set(ws.playerId, {
+        id: ws.playerId, name, ws, position: null,
+        team: [1, 2, 3, 4, 5, 6].find(n => !members(room).some(p => p.team === n)) ?? 1,
+        army: 'ukraine', color: freeColor(room), ready: false,
+        resumeToken, expiresAt: null, expiryTimer: null,
+      });
+      const addresses = msg.type === 'create' ? hostAddresses() : undefined;
+      send(ws, { type: 'joined', id: ws.playerId, code: room.code, resumeToken, passwordProtected: !!room.password, ...(addresses ? { addresses } : {}) });
+      publish(room); schedulePersist();
     });
     ws.on('close', () => detach(ws, true));
     ws.on('error', () => {});
-    send(ws, { type: 'hello', protocol: 1, gameplayAvailable: false });
+    send(ws, { type: 'hello', protocol: 2, gameplayAvailable: true, mode: 'lan-host-authoritative', maxBattlePayload: MAX_BATTLE_PAYLOAD });
   });
   const heartbeat = setInterval(() => {
     for (const ws of wss.clients) {
@@ -168,18 +671,33 @@ export function createLobbyServer({ maxRooms = 128, reconnectMs = 120000 } = {})
   }, 30000);
   heartbeat.unref();
   server.on('close', () => clearInterval(heartbeat));
-  return { server, wss, rooms, close: async () => {
-    clearInterval(heartbeat);
-    for (const room of rooms.values()) for (const p of room.players.values()) if (p.expiryTimer) clearTimeout(p.expiryTimer);
-    for (const ws of wss.clients) { ws.roomCode = null; ws.terminate(); }
-    await new Promise(resolve => wss.close(resolve));
-    if (server.listening) await new Promise((resolve, reject) => server.close(err => err ? reject(err) : resolve()));
-  } };
+  restorePersisted();
+  return {
+    server, wss, rooms, flushPersistence: writePersistedNow,
+    close: async () => {
+      clearInterval(heartbeat);
+      if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; writePersistedNow(); }
+      for (const room of rooms.values()) {
+        for (const p of room.players.values()) {
+          if (p.expiryTimer) clearTimeout(p.expiryTimer);
+          p.expiryTimer = null;
+        }
+      }
+      for (const ws of wss.clients) { ws.roomCode = null; ws.terminate(); }
+      await new Promise(resolve => wss.close(resolve));
+      if (server.listening) await new Promise((resolve, reject) => server.close(err => err ? reject(err) : resolve()));
+    },
+  };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const port = Number(process.env.PORT || 8080), host = process.env.HOST || '0.0.0.0';
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid PORT');
-  const { server } = createLobbyServer();
-  server.listen(port, host, () => console.log(`Experimental lobby on ${host}:${port}; multiplayer gameplay is not implemented.`));
+  const stateFile = process.env.LOBBY_STATE_FILE || path.join(path.dirname(fileURLToPath(import.meta.url)), 'lobby-state.json');
+  const { server } = createLobbyServer({ persistPath: stateFile });
+  server.listen(port, host, () => {
+    console.log(`LAN lobby and host-authoritative battle relay on ${host}:${port}`);
+    console.log(`State file: ${stateFile}`);
+    console.log('The host game client runs the real simulation; keep this window open during the match.');
+  });
 }

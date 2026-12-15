@@ -19,29 +19,30 @@ async function client(url) {
   }) };
 }
 
-test('three-player free-for-all lobby enforces room limits and never pretends gameplay exists', async () => {
+test('lobby enforces room limits and validates match start request', async () => {
   const app = createLobbyServer();
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
   const port = app.server.address().port, url = `ws://127.0.0.1:${port}/lobby`;
   try {
     const health = await fetch(`http://127.0.0.1:${port}/health`).then(r => r.json());
-    assert.equal(health.onlineMatches, false);
+    assert.equal(health.onlineMatches, true);
+    assert.equal(health.mode, 'lan-host-authoritative');
     const [a,b,c,d] = await Promise.all([client(url),client(url),client(url),client(url)]);
-    assert.equal((await a.next('hello')).gameplayAvailable, false);
+    assert.equal((await a.next('hello')).gameplayAvailable, true);
     a.send({type:'create',name:'Гравець 1'});
     const joined = await a.next('joined');
     const first = await a.next('room', r => r.players.length === 1);
-    assert.equal(first.host, joined.id); assert.equal(first.mode, 'free-for-all');
-    a.send({type:'start'}); assert.equal((await a.next('error')).code, 'NEED_THREE');
+    assert.equal(first.host, joined.id); assert.equal(first.mode, 'lan-host-authoritative');
+    a.send({type:'start'}); assert.equal((await a.next('error')).code, 'NEED_PLAYERS');
     b.send({type:'join',code:joined.code,name:'Гравець 2'}); await b.next('joined');
     await a.next('room', r => r.players.length === 2);
     c.send({type:'join',code:joined.code.toLowerCase(),name:'Гравець 3'}); await c.next('joined');
     const full = await a.next('room', r => r.players.length === 3);
-    assert.equal(full.gameplayAvailable, false); assert.equal(full.maxPlayers,6);
+    assert.equal(full.gameplayAvailable, true); assert.equal(full.maxPlayers,6);
     for(let i=0;i<3;i++) {a.send({type:'bot_add'});await a.next('room',r=>r.bots.length===i+1);}
     d.send({type:'join',code:joined.code,name:'Четвертий'}); assert.equal((await d.next('error')).code,'FULL');
     b.send({type:'start'}); assert.equal((await b.next('error')).code,'NOT_HOST');
-    a.send({type:'start'}); assert.equal((await a.next('error')).code,'GAMEPLAY_NOT_READY');
+    a.send({type:'start'}); assert.equal((await a.next('error')).code,'NEED_READY');
     a.send({type:'orders',team:'enemy'}); assert.equal((await a.next('error')).code,'UNKNOWN_TYPE');
     a.send({type:'leave'}); await a.next('left'); a.ws.close();
     const remaining = await b.next('room', r => r.players.length === 2);
