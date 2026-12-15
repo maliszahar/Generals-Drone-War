@@ -7,6 +7,10 @@ import { networkInterfaces } from 'node:os';
 // Lobby foundation only: explicitly refuses starting a match until synchronization exists.
 export function createLobbyServer({ maxRooms = 128 } = {}) {
   const rooms = new Map();
+  const colors = ['blue','red','green','yellow','purple','orange'];
+  const members = room => [...room.players.values(), ...room.bots.values()];
+  const clearReady = room => { for (const p of room.players.values()) p.ready = false; };
+  const freeColor = room => colors.find(c => !members(room).some(p => p.color === c));
   const server = createServer((req, res) => {
     if (req.method === 'GET' && req.url === '/health') {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -21,14 +25,15 @@ export function createLobbyServer({ maxRooms = 128 } = {}) {
   const error = (ws, code, message) => send(ws, { type: 'error', code, message });
   const publish = (room) => {
     const snapshot = { type: 'room', code: room.code, host: room.host,
-      players: [...room.players.values()].map(p => ({ id: p.id, name: p.name, position: p.position, team: p.team, army: p.army })),
+      players: [...room.players.values()].map(p => ({ id: p.id, name: p.name, position: p.position, team: p.team, army: p.army, color: p.color, ready: p.ready })),
+      bots: [...room.bots.values()].map(b => ({...b})),
       maxPlayers: 3, mode: 'free-for-all', gameplayAvailable: false };
     for (const player of room.players.values()) send(player.ws, snapshot);
   };
   const detach = (ws) => {
     const room = rooms.get(ws.roomCode);
     if (!room) { ws.roomCode = null; return; }
-    room.players.delete(ws.playerId); ws.roomCode = null;
+    room.players.delete(ws.playerId); ws.roomCode = null; clearReady(room);
     if (room.players.size === 0) { rooms.delete(room.code); return; }
     if (room.host === ws.playerId) room.host = room.players.keys().next().value;
     publish(room);
@@ -60,13 +65,43 @@ export function createLobbyServer({ maxRooms = 128 } = {}) {
         if (msg.position !== undefined && msg.position !== null && (!Number.isInteger(msg.position) || msg.position < 1 || msg.position > 3)) { error(ws, 'BAD_POSITION', 'Виберіть місце від 1 до 3.'); return; }
         if (msg.team !== undefined && (!Number.isInteger(msg.team) || msg.team < 1 || msg.team > 6)) { error(ws, 'BAD_TEAM', 'Номер команди має бути від 1 до 6.'); return; }
         if (msg.army !== undefined && msg.army !== 'ukraine') { error(ws, 'BAD_ARMY', 'Поки доступна лише Україна.'); return; }
-        if (msg.position != null && [...room.players.values()].some(p => p.id !== player.id && p.position === msg.position)) { error(ws, 'POSITION_TAKEN', 'Це місце вже зайняте. Оберіть вільне.'); publish(room); return; }
+        if (msg.position != null && members(room).some(p => p.id !== player.id && p.position === msg.position)) { error(ws, 'POSITION_TAKEN', 'Це місце вже зайняте. Оберіть вільне.'); publish(room); return; }
+        if (msg.color !== undefined && (!colors.includes(msg.color) || members(room).some(p => p.id !== player.id && p.color === msg.color))) { error(ws, 'BAD_COLOR', 'Колір недоступний або вже зайнятий.'); publish(room); return; }
+        if (msg.ready !== undefined && typeof msg.ready !== 'boolean') { error(ws, 'BAD_READY', 'Невірний стан готовності.'); return; }
+        if (msg.position !== undefined || msg.team !== undefined || msg.army !== undefined || msg.color !== undefined) clearReady(room);
+        if (msg.color !== undefined) player.color = msg.color;
+        if (msg.ready !== undefined) player.ready = msg.ready;
         if (msg.position !== undefined) player.position = msg.position;
         if (msg.team !== undefined) player.team = msg.team;
         if (msg.army !== undefined) player.army = msg.army;
         publish(room); return;
       }
 
+      if (msg.type === 'bot_add' || msg.type === 'bot_configure' || msg.type === 'bot_remove') {
+        const room = rooms.get(ws.roomCode);
+        if (!room) { error(ws, 'NOT_IN_ROOM', 'Спочатку приєднайтесь до кімнати.'); return; }
+        if (room.host !== ws.playerId) { error(ws, 'NOT_HOST', 'Керувати ботами може лише власник.'); return; }
+        if (msg.type === 'bot_add') {
+          if (members(room).length >= 3) { error(ws, 'FULL', 'У кімнаті немає вільних місць.'); return; }
+          const id = randomBytes(8).toString('hex');
+          const used = new Set(members(room).map(p => p.position));
+          const team = [1,2,3,4,5,6].find(n => !members(room).some(p => p.team === n));
+          room.bots.set(id, { id, name: 'Бот', position: [1,2,3].find(n => !used.has(n)) ?? null, team, army: 'ukraine', color: freeColor(room), difficulty:'normal' });
+        } else {
+          const bot = room.bots.get(msg.id);
+          if (!bot) { error(ws, 'BAD_BOT', 'Бота не знайдено.'); return; }
+          if (msg.type === 'bot_remove') room.bots.delete(msg.id);
+          else {
+            if (msg.position !== undefined && msg.position !== null && (!Number.isInteger(msg.position) || msg.position < 1 || msg.position > 3)) { error(ws, 'BAD_POSITION', 'Виберіть місце від 1 до 3.'); return; }
+            if (msg.position != null && members(room).some(p => p.id !== bot.id && p.position === msg.position)) { error(ws, 'POSITION_TAKEN', 'Це місце вже зайняте.'); publish(room); return; }
+            if (msg.team !== undefined && (!Number.isInteger(msg.team) || msg.team < 1 || msg.team > 6)) { error(ws, 'BAD_TEAM', 'Номер команди має бути від 1 до 6.'); return; }
+            if (msg.difficulty !== undefined && !['easy','normal','hard'].includes(msg.difficulty)) { error(ws, 'BAD_DIFFICULTY', 'Невірна складність.'); return; }
+            if (msg.color !== undefined && (!colors.includes(msg.color) || members(room).some(p => p.id !== bot.id && p.color === msg.color))) { error(ws, 'BAD_COLOR', 'Колір уже зайнятий.'); publish(room); return; }
+            for (const key of ['position','team','difficulty','color']) if (msg[key] !== undefined) bot[key] = msg[key];
+          }
+        }
+        clearReady(room); publish(room); return;
+      }
       if (msg.type === 'start') {
         const room = rooms.get(ws.roomCode);
         if (!room) { error(ws, 'NOT_IN_ROOM', 'Спочатку приєднайтесь до кімнати.'); return; }
@@ -85,14 +120,14 @@ export function createLobbyServer({ maxRooms = 128 } = {}) {
       let room;
       if (msg.type === 'create') {
         if (rooms.size >= maxRooms) { error(ws, 'CAPACITY', 'Забагато кімнат.'); return; }
-        const code = generateCode(); room = { code, host: ws.playerId, password, players: new Map() }; rooms.set(code, room);
+        const code = generateCode(); room = { code, host: ws.playerId, password, players: new Map(), bots: new Map() }; rooms.set(code, room);
       } else {
         const code = typeof msg.code === 'string' ? msg.code.trim().toUpperCase() : '';
         if (!/^[0-9A-F]{8}$/.test(code) || !(room = rooms.get(code))) { error(ws, 'NOT_FOUND', 'Кімнату не знайдено.'); return; }
-        if (room.players.size >= 3) { error(ws, 'FULL', 'Кімната вже заповнена.'); return; }
+        if (members(room).length >= 3) { error(ws, 'FULL', 'Кімната вже заповнена.'); return; }
         if (room.password && password !== room.password) { error(ws, 'PASSWORD_REQUIRED', password ? 'Неправильний пароль кімнати.' : 'Для цієї кімнати потрібен пароль.'); return; }
       }
-      ws.roomCode = room.code; room.players.set(ws.playerId, { id: ws.playerId, name, ws, position: null, team: [1,2,3].find(n => ![...room.players.values()].some(p => p.team === n)) ?? 1, army: 'ukraine' });
+      clearReady(room); ws.roomCode = room.code; room.players.set(ws.playerId, { id: ws.playerId, name, ws, position: null, team: [1,2,3,4,5,6].find(n => !members(room).some(p => p.team === n)) ?? 1, army: 'ukraine', color: freeColor(room), ready: false });
       const addresses = msg.type === 'create' ? [...new Set(Object.values(networkInterfaces()).flat().filter(info => info && info.family === 'IPv4' && !info.internal).map(info => info.address))] : undefined;
       send(ws, { type: 'joined', id: ws.playerId, code: room.code, ...(addresses ? { addresses } : {}) }); publish(room);
     });

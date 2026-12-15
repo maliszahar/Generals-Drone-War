@@ -96,3 +96,12 @@ test('positions are exclusive, configurable only by their owner, and teams are 1
     a.ws.close();b.ws.close();
   } finally { await app.close(); }
 });
+
+test('host manages bots, unique colors and positions, readiness resets', async () => {
+ const app=createLobbyServer();await new Promise(r=>app.server.listen(0,'127.0.0.1',r));
+ try{const url=`ws://127.0.0.1:${app.server.address().port}/lobby`,a=await client(url),b=await client(url);a.send({type:'create',name:'A'});const aId=(await a.next('joined'));await a.next('room');b.send({type:'join',name:'B',code:aId.code});const bId=await b.next('joined');await a.next('room',r=>r.players.length===2);await b.next('room');
+ b.send({type:'bot_add'});assert.equal((await b.next('error')).code,'NOT_HOST');a.send({type:'configure',ready:true,position:1});await a.next('room',r=>r.players.find(p=>p.id===aId.id).ready);a.send({type:'bot_add'});let room=await b.next('room',r=>r.bots.length===1);let bot=room.bots[0];assert.equal(room.players.find(p=>p.id===aId.id).ready,false);assert.notEqual(bot.position,1);assert.equal(new Set([...room.players,bot].map(p=>p.color)).size,3);
+ b.send({type:'bot_configure',id:bot.id,difficulty:'hard'});assert.equal((await b.next('error')).code,'NOT_HOST');a.send({type:'bot_configure',id:bot.id,position:1});assert.equal((await a.next('error')).code,'POSITION_TAKEN');a.send({type:'bot_configure',id:bot.id,team:2,difficulty:'hard'});room=await b.next('room',r=>r.bots[0]?.difficulty==='hard');assert.equal(room.bots[0].team,2);
+ b.send({type:'configure',color:bot.color});assert.equal((await b.next('error')).code,'BAD_COLOR');const c=await client(url);c.send({type:'join',name:'C',code:aId.code});assert.equal((await c.next('error')).code,'FULL');a.send({type:'bot_remove',id:bot.id});await b.next('room',r=>r.bots.length===0);a.ws.close();b.ws.close();c.ws.close();
+ }finally{await app.close()}
+});
