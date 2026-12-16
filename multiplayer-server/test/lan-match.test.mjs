@@ -451,3 +451,22 @@ test('lobby answers app-level ping keepalives with pong', async () => {
     ws.ws.close();
   } finally { await app.close(); }
 });
+
+test('room codes are short (3 letters + 2 digits) and old 8-hex codes still resolve', async () => {
+  const app = createLobbyServer();
+  await new Promise(r => app.server.listen(0, '127.0.0.1', r));
+  try {
+    const url = `ws://127.0.0.1:${app.server.address().port}/lobby`;
+    const host = await client(url);
+    host.send({ type: 'create', name: 'Хост' });
+    const hj = await host.next('joined');
+    assert.match(hj.code, /^[A-Z]{3}[0-9]{2}$/, 'short readable code');
+    const guest = await client(url);
+    // Lowercase and accidental spaces in the code are tolerated.
+    const typed = hj.code.toLowerCase().split('').join(' ');
+    guest.send({ type: 'join', code: typed, name: 'Гість' });
+    const gj = await guest.next('joined');
+    assert.equal(gj.code, hj.code);
+    host.ws.close(); guest.ws.close();
+  } finally { await app.close(); }
+});

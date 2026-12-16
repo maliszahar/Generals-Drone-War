@@ -1062,7 +1062,7 @@ function applyHostCommand(msg) {
 function readSavedLobby() {
   try {
     const value = JSON.parse(localStorage.getItem(RESUME_KEY));
-    if (value && typeof value.url === 'string' && /^([A-Z0-9]{4}|[0-9A-F]{8})$/.test(value.code) && /^[a-f0-9]{64}$/.test(value.token)) return value;
+    if (value && typeof value.url === 'string' && /^[A-Z0-9]{4,8}$/.test(value.code) && /^[a-f0-9]{64}$/.test(value.token)) return value;
   } catch { /* ignore */ }
   return null;
 }

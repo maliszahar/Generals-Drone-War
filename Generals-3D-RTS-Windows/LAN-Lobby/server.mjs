@@ -460,7 +460,7 @@ code{background:#172420;padding:1px 5px;border-radius:4px}li{margin:4px 0}a{colo
       if (msg.type === 'leave') { detach(ws); send(ws, { type: 'left' }); return; }
       if (msg.type === 'resume') {
         if (ws.roomCode) { error(ws, 'ALREADY_IN_ROOM', 'Спочатку залиште кімнату.'); return; }
-        const code = typeof msg.code === 'string' ? msg.code.trim().toUpperCase() : '';
+        const code = typeof msg.code === 'string' ? msg.code.replace(/\s+/g, '').toUpperCase() : '';
         const room = rooms.get(code), token = typeof msg.token === 'string' ? msg.token : '';
         const player = room && /^[a-f0-9]{64}$/.test(token) ? [...room.players.values()].find(p => p.resumeToken === token) : null;
         if (!player) { error(ws, 'RESUME_NOT_FOUND', 'Кімнату або збережене місце не знайдено.'); return; }
@@ -722,8 +722,8 @@ code{background:#172420;padding:1px 5px;border-radius:4px}li{margin:4px 0}a{colo
         if (rooms.size >= maxRooms) { error(ws, 'CAPACITY', 'Забагато кімнат.'); return; }
         const code = generateCode(); room = { code, host: ws.playerId, password, players: new Map(), bots: new Map(), match: null }; rooms.set(code, room);
       } else {
-        const code = typeof msg.code === 'string' ? msg.code.trim().toUpperCase() : '';
-        if (!isValidCode(code) || !(room = rooms.get(code))) { error(ws, 'NOT_FOUND', 'Кімнату не знайдено.'); return; }
+        const code = typeof msg.code === 'string' ? msg.code.replace(/\s+/g, '').toUpperCase() : '';
+        if (!isValidCode(code) || !(room = rooms.get(code))) { error(ws, 'NOT_FOUND', 'Кімнату не знайдено. Перевірте код (3 літери + 2 цифри, наприклад KOT47) та IP власника.'); return; }
         if (room.match) { error(ws, 'MATCH_IN_PROGRESS', 'У цій кімнаті вже триває бій. Дочекайтеся його завершення.'); return; }
         if (members(room).length >= 6) { error(ws, 'FULL', 'Кімната вже заповнена.'); return; }
         if (room.password && password !== room.password) { error(ws, 'PASSWORD_REQUIRED', password ? 'Неправильний пароль кімнати.' : 'Для цієї кімнати потрібен пароль.'); return; }
