@@ -31,6 +31,60 @@ try {
 }
 Write-Host ''
 
+Write-Host 'Windows Firewall profile state (IMPORTANT):'
+try {
+  Get-NetFirewallProfile | ForEach-Object {
+    $warn = ''
+    if ($_.Enabled -eq 'True' -and $_.AllowInboundRules -eq 'False') {
+      $warn = '  <== BLOCK ALL INCOMING CONNECTIONS IS ON! Allow rules are ignored!'
+    }
+    Write-Host ('  ' + $_.Name + ': Enabled=' + $_.Enabled + ' AllowInboundRules=' + $_.AllowInboundRules + ' DefaultInboundAction=' + $_.DefaultInboundAction + $warn)
+  }
+} catch { Write-Host ('  could not read firewall profiles: ' + $_.Exception.Message) }
+Write-Host ''
+
+Write-Host 'Enabled INBOUND BLOCK rules that may override our allow rule:'
+try {
+  $blocks = Get-NetFirewallRule -Direction Inbound -Action Block -Enabled True -ErrorAction SilentlyContinue
+  $appFilters = @{}
+  try { Get-NetFirewallApplicationFilter -ErrorAction SilentlyContinue | ForEach-Object { $appFilters[$_.InstanceID] = $_.Program } } catch { }
+  $found = $false
+  foreach ($b in $blocks) {
+    $prog = $appFilters[$b.InstanceID]
+    if ($b.Profile -match 'Any|Private' -and ((($prog -as [string]) -match 'node') -or ($b.DisplayName -match 'node|Generals|8080'))) {
+      $found = $true
+      Write-Host ('  BLOCK: ' + $b.DisplayName + ' | Profile: ' + $b.Profile + ' | program: ' + $(if ($prog) { $prog } else { 'any' }))
+    }
+  }
+  if (-not $found) { Write-Host '  none found for node/Generals/8080.' }
+} catch { Write-Host ('  could not list block rules: ' + $_.Exception.Message) }
+Write-Host ''
+
+Write-Host 'Other inbound rules for TCP 8080 / node:'
+try {
+  $all = Get-NetFirewallRule -Direction Inbound -Enabled True -ErrorAction SilentlyContinue
+  $portFilters = @{}
+  try { Get-NetFirewallPortFilter -ErrorAction SilentlyContinue | ForEach-Object { $portFilters[$_.InstanceID] = $_.LocalPort } } catch { }
+  $shown = 0
+  foreach ($r in $all) {
+    $p = $portFilters[$r.InstanceID]
+    if ((($p -as [string]) -match '^(8080|Any)$') -or ($r.DisplayName -match 'Generals|8080')) {
+      Write-Host ('  ' + $r.Action + ' | ' + $r.DisplayName + ' | Profile: ' + $r.Profile + ' | LocalPort: ' + $(if ($p) { $p } else { '-' }))
+      $shown++
+    }
+  }
+  if ($shown -eq 0) { Write-Host '  no inbound allow rule for port 8080 (besides whatever above shows).' }
+} catch { Write-Host ('  could not list inbound rules: ' + $_.Exception.Message) }
+Write-Host ''
+
+Write-Host 'Third-party firewall / antivirus services:'
+try {
+  $av = Get-Service -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(ekrn|ekrnepfw|avast|avastsvc|avp|kav|kavfs|nortonservice|NisSrv|mcafee|mfe|bullguard|vsmon|truevector|Zav|comodo|cmdagent|drweb|dwservice|360|tmbmsrv|TrendMicro|PccNTMon|ashserv|aswbIDSAgent|ESET)' -or $_.DisplayName -match 'Kaspersky|ESET|Avast|AVG|Norton|McAfee|Bitdefender|Comodo|ZoneAlarm|Dr\.Web|Trend Micro|360' }
+  if ($av) { $av | ForEach-Object { Write-Host ('  ' + $_.Name + ' | ' + $_.DisplayName + ' | ' + $_.Status) } }
+  else { Write-Host '  none detected (only Windows Defender firewall is active).' }
+} catch { Write-Host ('  could not check services: ' + $_.Exception.Message) }
+Write-Host ''
+
 Write-Host 'Who is listening on TCP 8080:'
 $somethingListens = $false
 try {
@@ -123,5 +177,14 @@ Write-Host '  1. Both PCs must be on the same network/subnet (compare ipconfig o
 Write-Host '  2. Powerline/extender adapters: both adapters paired, both PCs in the same subnet; some isolate devices.'
 Write-Host '     Try a phone hotspot for BOTH PCs as a test.'
 Write-Host '  3. If the profile above is Public or Domain, run Allow-LAN-Firewall.bat and answer y.'
-Write-Host '  4. Third-party antivirus/firewall (Kaspersky, ESET, Avast) may block port 8080 too.'
+Write-Host '  4. If firewall shows "AllowInboundRules=False" or "BLOCK ALL INCOMING CONNECTIONS IS ON":'
+Write-Host '     open Windows Defender Firewall > Advanced settings > Properties > Private profile >'
+Write-Host '     untick "Block all incoming connections", OK. Then test again.'
+Write-Host '  5. If an enabled BLOCK rule for node.exe is listed: run Allow-LAN-Firewall.bat, and if it is still'
+Write-Host '     listed, delete it in Windows Defender Firewall > Advanced settings > Inbound Rules.'
+Write-Host '  6. If a third-party firewall (Kaspersky/ESET/Avast/Norton) is running: add node.exe or port 8080'
+Write-Host '     there too, or disable it for 5 minutes to test.'
+Write-Host '  7. On the host when the second PC opens the page: the server window prints'
+Write-Host '     "[LAN] Connection from another device ..." if the request reached this PC.'
+Write-Host '     No such line = the request never arrived (firewall/AV/router blocks it).'
 exit 0

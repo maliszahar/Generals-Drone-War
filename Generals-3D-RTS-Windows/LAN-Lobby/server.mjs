@@ -162,7 +162,7 @@ code{background:#172420;padding:1px 5px;border-radius:4px}li{margin:4px 0}a{colo
 <p>Цю сторінку відкрито з адресою <code>${escapeHtml(host)}</code>. Якщо ви бачите її <b>з другого ПК</b> — мережа й брандмауер налаштовані правильно, можна запускати гру.</p>
 <div class="card"><b>Перевірка з другого ПК:</b><ul>${links}</ul></div>
 <div class="card"><b>Кімнати зараз:</b> ${rooms.size} · <b>Гравців онлайн:</b> ${[...rooms.values()].reduce((n, room) => n + [...room.players.values()].filter(p => p.ws).length, 0)}<br>
-<b>Сервер працює вже:</b> ${Math.round((Date.now() - startedAt) / 1000)} с</div>
+<b>Сервер працює вже:</b> ${Math.round((Date.now() - startedAt) / 1000)} с · <b>Запитів до сервера:</b> ${accessLog.hits} · <b>Пристроїв у мережі:</b> ${accessLog.remoteSeen.size ? [...accessLog.remoteSeen].join(', ') : 'поки лише цей ПК'}</div>
 <div class="card"><b>Якщо сторінка НЕ відкривається з другого ПК:</b>
 <ol><li>Перевірте, що обидва ПК в одній Wi‑Fi/мережі (той самий роутер, не гостьова мережа).</li>
 <li>На ПК-власника в Admin PowerShell: <code>netsh advfirewall firewall show rule name="Generals LAN 8080"</code> — має бути Enabled Yes, Profiles Private, LocalPort 8080, Action Allow.</li>
@@ -170,8 +170,22 @@ code{background:#172420;padding:1px 5px;border-radius:4px}li{margin:4px 0}a{colo
 <li>Перевірте, що в рядку вище показано саме той IP, який ви вводите (у вікні сервера — рядок <code>IPv4</code> з <code>ipconfig</code>).</li></ol></div>
 </body></html>`;
   }
+  // Lightweight diagnostics: the console shows whether ANY other PC reaches this server.
+  const accessLog = { startedAt: Date.now(), hits: 0, last: null, remoteSeen: new Set() };
+  const logAccess = req => {
+    const addr = (req.socket && req.socket.remoteAddress) || '?';
+    const clean = addr.replace(/^::ffff:/, '');
+    const loopback = clean === '127.0.0.1' || clean === '::1' || clean === 'localhost';
+    accessLog.hits += 1;
+    if (accessLog.remoteSeen.has(clean)) return;
+    accessLog.remoteSeen.add(clean);
+    if (!loopback) {
+      console.log(`[LAN] Connection from another device ${clean} at ${new Date().toLocaleTimeString()} — the network path works!`);
+    }
+  };
   const server = createServer((req, res) => {
     const urlPath = (req.url || '/').split('?')[0];
+    logAccess(req);
     if (req.method === 'GET' && urlPath === '/health') {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify({
@@ -391,7 +405,13 @@ code{background:#172420;padding:1px 5px;border-radius:4px}li{margin:4px 0}a{colo
     && list.every(id => Number.isSafeInteger(id) && id >= 1);
   const validEntityRef = ref => typeof ref === 'string' && /^(unit|building):[1-9][0-9]{0,14}$/.test(ref);
 
-  wss.on('connection', ws => {
+  wss.on('connection', (ws, req) => {
+    try {
+      const remote = ((req && req.socket && req.socket.remoteAddress) || '').replace(/^::ffff:/, '');
+      if (remote && remote !== '127.0.0.1' && remote !== '::1') {
+        console.log(`[LAN] Game client connected from ${remote} at ${new Date().toLocaleTimeString()}`);
+      }
+    } catch { }
     ws.playerId = randomBytes(8).toString('hex');
     ws.roomCode = null;
     ws.isAlive = true;
@@ -738,5 +758,21 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     console.log(`LAN lobby and host-authoritative battle relay on ${host}:${port}`);
     console.log(`State file: ${stateFile}`);
     console.log('The host game client runs the real simulation; keep this window open during the match.');
+    const lanIps = [...new Set(Object.values(networkInterfaces()).flat()
+      .filter(info => info && info.family === 'IPv4' && !info.internal)
+      .map(info => info.address))];
+    if (lanIps.length) {
+      console.log('Open on the SECOND PC (browser) to test the connection:');
+      for (const ip of lanIps) console.log(`   http://${ip}:${port}/`);
+      console.log('When the second PC connects, this window prints "[LAN] Connection from another device ...".');
+      console.log('No such line = the request never reached this PC (router/powerline/firewall blocks it).');
+    } else {
+      console.log('No LAN IPv4 address found on this PC. Connect it to the same router as the second PC.');
+    }
+  });
+  server.on('error', err => {
+    if (err && err.code === 'EADDRINUSE') console.log('ERROR: port 8080 is already in use. Close the other server window and run Start-LAN-Lobby.bat again.');
+    else if (err && err.code === 'EACCES') console.log('ERROR: permission denied for port 8080. Run Allow-LAN-Firewall.bat, then start the server again.');
+    else console.log('ERROR: server failed: ' + (err && err.message ? err.message : String(err)));
   });
 }
