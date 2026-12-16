@@ -33,7 +33,21 @@ echo If Windows DOES show a firewall prompt, tick Private networks and click All
 echo Keep this server window open during the whole LAN battle: the host game runs the simulation.
 echo Do not close this window: the battle ends if the server stops.
 echo.
+echo Checking that port 8080 is free before start...
+netstat -ano | findstr /r /c:":8080 .*LISTENING" >nul 2>nul
+if not errorlevel 1 (
+  echo WARNING: something is ALREADY listening on port 8080 ^(another server copy?^).
+  echo Close the other server window first, or the server below may fail with EADDRINUSE.
+  echo.
+)
 node server.mjs
+if errorlevel 1 (
+  echo.
+  echo *** The LAN server FAILED to start. Read the error above. ***
+  echo If it says EADDRINUSE: close the other server window, then run this file again.
+  echo If it says EACCES: run Allow-LAN-Firewall.bat once, then run this file again.
+  echo.
+)
 echo.
 echo The LAN server has stopped. If you see EADDRINUSE, another copy of the server is already running.
 echo If other PCs cannot connect: run the New-NetFirewallRule command from above in Admin PowerShell.
