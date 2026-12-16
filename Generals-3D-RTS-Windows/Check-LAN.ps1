@@ -53,7 +53,10 @@ try {
     $prog = $appFilters[$b.InstanceID]
     if ($b.Profile -match 'Any|Private' -and ((($prog -as [string]) -match 'node') -or ($b.DisplayName -match 'node|Generals|8080'))) {
       $found = $true
-      Write-Host ('  BLOCK: ' + $b.DisplayName + ' | Profile: ' + $b.Profile + ' | program: ' + $(if ($prog) { $prog } else { 'any' }))
+      $pf = $b | Get-NetFirewallPortFilter
+      $proto = ''
+      try { if ($pf) { $proto = ' | protocol: ' + $pf.Protocol } } catch { }
+      Write-Host ('  BLOCK: ' + $b.DisplayName + ' | Profile: ' + $b.Profile + ' | program: ' + $(if ($prog) { $prog } else { 'any' }) + $proto)
     }
   }
   if (-not $found) { Write-Host '  none found for node/Generals/8080.' }

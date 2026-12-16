@@ -1,6 +1,13 @@
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
-import { WebSocketServer, WebSocket } from 'ws';
+// Resolve the WebSocket library: normal npm install first, then the copy bundled
+// in ./vendor/ws so the server also starts without an internet connection.
+let WebSocketServer, WebSocket;
+try {
+  ({ WebSocketServer, WebSocket } = await import('ws'));
+} catch {
+  ({ WebSocketServer, WebSocket } = await import('./vendor/ws/wrapper.mjs'));
+}
 import { fileURLToPath } from 'node:url';
 import { networkInterfaces } from 'node:os';
 import fs from 'node:fs';
