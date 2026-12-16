@@ -136,8 +136,43 @@ export function createLobbyServer({
     }
   }
 
+  // Simple browser diagnostics page so the host can verify the LAN server from
+  // another PC without digging through firewall dialogs.
+  const escapeHtml = value => String(value).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  const lanAddresses = () => {
+    const all = hostAddresses();
+    return all.length ? all : ['127.0.0.1'];
+  };
+  const startedAt = Date.now();
+  function diagnosticsPage(req) {
+    const lan = lanAddresses();
+    const host = req.headers.host || '';
+    const ipMatch = /^([0-9]{1,3}(?:\.[0-9]{1,3}){3})(?::([0-9]{1,5}))?$/.exec(host);
+    const seenPort = ipMatch && ipMatch[2] ? Number(ipMatch[2]) : 8080;
+    const shown = ipMatch && ipMatch[1] ? [ipMatch[1]] : lan;
+    const links = shown.map(ip => `<li><a href="http://${escapeHtml(ip)}:${seenPort}/health">http://${escapeHtml(ip)}:${seenPort}/health</a>${ip === '127.0.0.1' ? '' : ' <span class="ok">← для другого ПК</span>'}</li>`).join('');
+    return `<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Generals LAN server — перевірка</title>
+<style>body{font:16px/1.55 system-ui,sans-serif;background:#0e1613;color:#eef2ea;margin:0;padding:24px;max-width:760px}
+h1{font-size:1.3rem;margin:0 0 10px}.ok{background:#1d4a2c;color:#b6f5c8;padding:2px 8px;border-radius:999px;font-size:.85rem}
+.bad{background:#5a1c16;color:#ffc4bb;padding:2px 8px;border-radius:999px;font-size:.85rem}
+code{background:#172420;padding:1px 5px;border-radius:4px}li{margin:4px 0}a{color:#8fd3a6}
+.card{background:#132019;border:1px solid #2b4235;border-radius:10px;padding:14px 16px;margin:12px 0}</style></head><body>
+<h1>Generals 3D RTS — LAN-сервер працює <span class="ok">OK</span></h1>
+<p>Цю сторінку відкрито з адресою <code>${escapeHtml(host)}</code>. Якщо ви бачите її <b>з другого ПК</b> — мережа й брандмауер налаштовані правильно, можна запускати гру.</p>
+<div class="card"><b>Перевірка з другого ПК:</b><ul>${links}</ul></div>
+<div class="card"><b>Кімнати зараз:</b> ${rooms.size} · <b>Гравців онлайн:</b> ${[...rooms.values()].reduce((n, room) => n + [...room.players.values()].filter(p => p.ws).length, 0)}<br>
+<b>Сервер працює вже:</b> ${Math.round((Date.now() - startedAt) / 1000)} с</div>
+<div class="card"><b>Якщо сторінка НЕ відкривається з другого ПК:</b>
+<ol><li>Перевірте, що обидва ПК в одній Wi‑Fi/мережі (той самий роутер, не гостьова мережа).</li>
+<li>На ПК-власника в Admin PowerShell: <code>netsh advfirewall firewall show rule name="Generals LAN 8080"</code> — має бути Enabled Yes, Profiles Private, LocalPort 8080, Action Allow.</li>
+<li>Профіль мережі: <code>Get-NetConnectionProfile</code> — має бути <code>NetworkCategory : Private</code>. Якщо Public — перемкніть Wi‑Fi на Private (Параметри → Мережа → Wi‑Fi → ваша мережа) або запустіть <code>Allow-LAN-Firewall.bat</code> і погодьтеся на Public.</li>
+<li>Перевірте, що в рядку вище показано саме той IP, який ви вводите (у вікні сервера — рядок <code>IPv4</code> з <code>ipconfig</code>).</li></ol></div>
+</body></html>`;
+  }
   const server = createServer((req, res) => {
-    if (req.method === 'GET' && req.url === '/health') {
+    const urlPath = (req.url || '/').split('?')[0];
+    if (req.method === 'GET' && urlPath === '/health') {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify({
         service: 'steppe-lobby',
@@ -145,6 +180,9 @@ export function createLobbyServer({
         mode: 'lan-host-authoritative',
         maxUnitsPerCommand: 32,
       }));
+    } else if (req.method === 'GET' && (urlPath === '/' || urlPath === '/status' || urlPath === '/lan')) {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(diagnosticsPage(req));
     } else {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Not found');

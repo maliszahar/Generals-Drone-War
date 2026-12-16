@@ -7,17 +7,17 @@ Write-Host 'Opening TCP port 8080 in Windows Firewall for the Generals LAN serve
 Write-Host ''
 
 $profiles = 'Private'
-$publicNets = @()
+$otherNets = @()
 try {
-  $publicNets = Get-NetConnectionProfile -ErrorAction SilentlyContinue | Where-Object { $_.NetworkCategory -eq 'Public' -and $_.IPv4Connectivity -ne 'Disconnected' }
+  $otherNets = Get-NetConnectionProfile -ErrorAction SilentlyContinue | Where-Object { $_.NetworkCategory -ne 'Private' -and $_.IPv4Connectivity -ne 'Disconnected' }
 } catch { }
 
-if ($publicNets.Count -gt 0) {
-  Write-Host 'WARNING: Windows classifies this network as Public:'
-  foreach ($net in $publicNets) { Write-Host ('  - ' + $net.Name + ' (' + $net.InterfaceAlias + ')') }
+if ($otherNets.Count -gt 0) {
+  Write-Host 'WARNING: Windows does not classify this network as Private:'
+  foreach ($net in $otherNets) { Write-Host ('  - ' + $net.Name + ' (' + $net.InterfaceAlias + ') profile: ' + $net.NetworkCategory) }
   Write-Host 'A "Private network" rule will NOT cover it. On home Wi-Fi Windows sometimes sets Public by mistake.'
   Write-Host 'Recommended: Settings > Network & Internet > Wi-Fi > click your network > Network profile type > Private.'
-  $ans = Read-Host 'Allow port 8080 on Public networks too? (y/N)'
+  $ans = Read-Host 'Allow port 8080 on Public/Domain networks too? (y/N)'
   if ($ans -match '^[yY]') { $profiles = 'Any' }
 }
 
