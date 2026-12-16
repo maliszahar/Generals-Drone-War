@@ -36,6 +36,12 @@ test('battle-net-client exposes the hooks referenced by the compiled bundle', ()
   assert.ok(menu.includes("type === 'match_start'"));
   assert.ok(menu.includes("type === 'match_resumed'"));
   assert.ok(menu.includes("data-action=\"lan-start\""));
+  // A visible reason explains why LAN · СТАРТ is blocked, and a match launch
+  // requested before the engine finishes loading is queued until steppe-ready.
+  assert.ok(menu.includes('id=\"lan-start-reason\"'));
+  assert.ok(menu.includes('function launchNetworkMatch'));
+  assert.ok(menu.includes('pendingStart'));
+  assert.ok(menu.includes('Гра ще завантажується'));
   // Reconnect + LAN setup help stay available in the start menu.
   assert.ok(menu.includes('Автоматичне перепідключення'));
   assert.ok(menu.includes('Як увімкнути LAN-бій'));
