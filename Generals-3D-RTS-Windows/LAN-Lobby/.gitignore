@@ -1,0 +1,3 @@
+node_modules/
+lobby-state.json
+lobby-state.json.*.tmp

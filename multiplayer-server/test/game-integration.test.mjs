@@ -36,4 +36,10 @@ test('battle-net-client exposes the hooks referenced by the compiled bundle', ()
   assert.ok(menu.includes("type === 'match_start'"));
   assert.ok(menu.includes("type === 'match_resumed'"));
   assert.ok(menu.includes("data-action=\"lan-start\""));
+  // Reconnect + LAN setup help stay available in the start menu.
+  assert.ok(menu.includes('Автоматичне перепідключення'));
+  assert.ok(menu.includes('Як увімкнути LAN-бій'));
+  assert.ok(menu.includes('http://IP-власника:8080/health'));
+  assert.ok(client.includes("msg.type === 'pong'"));
+  assert.ok(client.includes('function startKeepalive'));
 });

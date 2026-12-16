@@ -424,3 +424,17 @@ test('battle frames are rate-limited and oversized payloads are refused', async 
     host.ws.close();
   } finally { await app.close(); }
 });
+
+test('lobby answers app-level ping keepalives with pong', async () => {
+  const app = createLobbyServer();
+  await new Promise(r => app.server.listen(0, '127.0.0.1', r));
+  try {
+    const url = `ws://127.0.0.1:${app.server.address().port}/lobby`;
+    const ws = await client(url);
+    await ws.next('hello');
+    ws.send({ type: 'ping', t: 12345 });
+    const pong = await ws.next('pong');
+    assert.equal(pong.t, 12345);
+    ws.ws.close();
+  } finally { await app.close(); }
+});

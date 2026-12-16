@@ -48,6 +48,10 @@ const state = {
   wrappersInstalled: false,
   resumeInfo: null,
   launch: null,
+  keepaliveTimer: null,
+  lastPingSentAt: 0,
+  lastPongAt: 0,
+  lastViewAt: 0,
 };
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -127,7 +131,7 @@ function showToast(message, ms = 3200) {
 function refreshSessionBanner() {
   if (state.fatal || state.ended) { setBanner(null); return; }
   if (!state.connected && (state.handshaking || state.reconnectTimer)) {
-    setBanner('З’єднання втрачено. Перепідключення…', { tone: 'warn' });
+    setBanner('З’єднання втрачено. Перепідключення… Якщо IP власника змінився — кнопка «У меню».', { tone: 'warn', button: 'У меню' });
     return;
   }
   if (state.role === 'guest' && state.hostPaused) {
@@ -141,7 +145,7 @@ function refreshSessionBanner() {
     return;
   }
   if (state.role === 'guest' && state.awaitingHost) {
-    setBanner('Очікуємо, поки власник гри відновить бій…', { tone: 'warn' });
+    setBanner('Очікуємо, поки власник гри відновить бій…', { tone: 'warn', button: 'У меню' });
     return;
   }
   if (state.role === 'host') {
@@ -149,6 +153,30 @@ function refreshSessionBanner() {
   } else {
     setBanner('LAN-бій · ваша сторона підключена', { tone: 'info' });
   }
+}
+
+function startKeepalive() {
+  if (state.keepaliveTimer) return;
+  state.keepaliveTimer = setInterval(() => {
+    if (!state.mode || state.ended || state.fatal) return;
+    const now = Date.now();
+    if (!state.connected || !state.socket || state.socket.readyState !== 1) return;
+    if (state.lastPingSentAt && state.lastPongAt < state.lastPingSentAt && now - state.lastPingSentAt > 9000) {
+      // No answer to the last keepalive: treat the link as dead and reconnect.
+      state.lastPingSentAt = 0;
+      try { state.socket.close(); } catch { /* close handler schedules reconnect */ }
+      return;
+    }
+    if (state.lastPingSentAt && state.lastPongAt < state.lastPingSentAt) return;
+    try {
+      state.socket.send(JSON.stringify({ type: 'ping', t: now }));
+      state.lastPingSentAt = now;
+    } catch { /* close handler takes over */ }
+    if (state.role === 'guest' && state.lastViewAt && performance.now() - state.lastViewAt > 8000 && !state.awaitingHost) {
+      // Host stopped sending state (its PC slept or the link dropped) without a close event.
+      try { state.socket.close(); } catch { /* ignore */ }
+    }
+  }, 4000);
 }
 
 function installBannerTicker() {
@@ -263,6 +291,7 @@ function startNetworkSession() {
   if (!state.mode || state.__sessionStarted) return;
   state.__sessionStarted = true;
   installBannerTicker();
+  startKeepalive();
   state.ended = false;
   state.fatal = false;
   const launch = state.launch || {};
@@ -574,6 +603,7 @@ function applyGuestView(view) {
   if (!state.replica.apply(view)) return;
   state.lastView = view;
   state.lastViewSeq = view.seq;
+  state.lastViewAt = performance.now();
   state.awaitingHost = false;
   const Q = state.ctx.getState();
   // The guest ticks its own match clock between views; snap to the host's
@@ -1029,6 +1059,9 @@ function bindSocket(socket) {
   }
   state.socket = socket;
   state.connected = socket.readyState === 1;
+  state.lastPingSentAt = 0;
+  state.lastPongAt = Date.now();
+  if (state.role === 'host') state.lastViewAt = 0;
   socket.addEventListener('message', handleSocketMessage);
   socket.addEventListener('close', () => onSocketClosed(socket));
   refreshSessionBanner();
@@ -1039,6 +1072,7 @@ function handleSocketMessage(event) {
   try { msg = JSON.parse(typeof event.data === 'string' ? event.data : ''); } catch { return; }
   if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return;
   if (!state.mode) return;
+  if (msg.type === 'pong') { state.lastPongAt = Date.now(); return; }
   if (state.role === 'host') handleHostMessage(msg);
   else handleGuestMessage(msg);
 }
@@ -1244,6 +1278,9 @@ function attemptReconnect() {
       }
       state.socket = ws;
       state.connected = true;
+      state.lastPingSentAt = 0;
+      state.lastPongAt = Date.now();
+      state.lastViewAt = 0;
       ws.addEventListener('message', handleSocketMessage);
       ws.addEventListener('close', () => onSocketClosed(ws));
       if (state.role === 'host') {

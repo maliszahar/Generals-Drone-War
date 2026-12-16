@@ -376,6 +376,7 @@ export function createLobbyServer({
       if (checkRate(ws, isMatchMessage ? 'match' : 'lobby', isMatchMessage ? 400 : 40)) {
         ws.close(1008, 'Rate limit'); return;
       }
+      if (msg.type === 'ping') { send(ws, { type: 'pong', t: msg.t }); return; }
       if (msg.type === 'leave') { detach(ws); send(ws, { type: 'left' }); return; }
       if (msg.type === 'resume') {
         if (ws.roomCode) { error(ws, 'ALREADY_IN_ROOM', 'Спочатку залиште кімнату.'); return; }
