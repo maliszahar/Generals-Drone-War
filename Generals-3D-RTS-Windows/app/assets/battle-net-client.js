@@ -545,8 +545,10 @@ function applyGuestUnit(entity, d, initial) {
     entity.x = d.x; entity.z = d.z; entity.heading = d.heading;
     entity.turretYaw = 0;
     entity.container.position.set(entity.x, entity.y, entity.z);
+    entity.selected = false;
   }
-  entity.selected = false;
+  // Selection is local UI state on the guest: keep it across host views so the
+  // selection ring and HUD do not vanish ten times per second.
   entity._refreshHPBar();
 }
 
@@ -568,6 +570,10 @@ function applyGuestBuilding(building, d) {
   building.queueList = d.queueList.slice();
   building.queue = d.queue;
   building.buildProgress = d.buildProgress;
+  if (building.loanMarker) {
+    const cooldown = building.team === 'enemy' ? (state.guestMeta?.loanCooldown?.enemy ?? 0) : (state.guestMeta?.loanCooldown?.player ?? 0);
+    building.loanMarker.sprite.visible = building.team !== 'player' || cooldown <= 0;
+  }
   if (d.rallyPoint && building.rallyPoint) {
     if (Math.abs(building.rallyPoint.x - d.rallyPoint.x) > 0.01 || Math.abs(building.rallyPoint.z - d.rallyPoint.z) > 0.01) {
       building.rallyPoint.x = d.rallyPoint.x;
@@ -617,6 +623,14 @@ function guestTick(dt) {
   const ctx = state.ctx;
   const we = ctx.getUnits(), vfx = ctx.getVfx();
   const f = 1 - Math.exp(-12 * dt);
+  const meta = state.guestMeta;
+  if (meta) {
+    const it = ctx.getBuildings();
+    const myLoanReady = (meta.loanCooldown?.player ?? 0) <= 0;
+    for (const b of it.buildings) {
+      if (b.loanMarker && b.team === 'player') b.loanMarker.sprite.visible = b.alive && !b.isUnderConstruction && myLoanReady;
+    }
+  }
   for (const unit of we.units) {
     if (!unit.alive) continue;
     const targetPos = unit.__netTarget;
@@ -1048,7 +1062,7 @@ function applyHostCommand(msg) {
 function readSavedLobby() {
   try {
     const value = JSON.parse(localStorage.getItem(RESUME_KEY));
-    if (value && typeof value.url === 'string' && /^[0-9A-F]{8}$/.test(value.code) && /^[a-f0-9]{64}$/.test(value.token)) return value;
+    if (value && typeof value.url === 'string' && /^([A-Z0-9]{4}|[0-9A-F]{8})$/.test(value.code) && /^[a-f0-9]{64}$/.test(value.token)) return value;
   } catch { /* ignore */ }
   return null;
 }

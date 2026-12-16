@@ -101,7 +101,7 @@ export function createLobbyServer({
     if (!data || data.v !== 1 || !Array.isArray(data.rooms)) return;
     const now = Date.now();
     for (const src of data.rooms) {
-      if (!src || typeof src.code !== 'string' || !/^[0-9A-F]{8}$/.test(src.code)) continue;
+      if (!src || typeof src.code !== 'string' || !isValidCode(src.code)) continue;
       const room = { code: src.code, host: src.host, password: '', players: new Map(), bots: new Map(), match: null };
       for (const b of Array.isArray(src.bots) ? src.bots : []) {
         if (b && typeof b.id === 'string') room.bots.set(b.id, { ...b });
@@ -323,11 +323,23 @@ code{background:#172420;padding:1px 5px;border-radius:4px}li{margin:4px 0}a{colo
     publish(room);
     schedulePersist();
   };
+  // Short, easy-to-dictate room codes: a short three-letter word plus two
+  // digits (e.g. KOT47). Old 8-hex codes stay valid.
+  const CODE_WORDS = [
+    'KIT', 'PES', 'LIS', 'DIM', 'SAD', 'MED', 'LID', 'SIR', 'SOK', 'DUB',
+    'MAK', 'RAK', 'BYK', 'VOL', 'SOM', 'SYR', 'HAI', 'ROB', 'RIF', 'SON',
+    'NIZ', 'DAN', 'RIK', 'BAR', 'VAR', 'DOM', 'KIN', 'SIL', 'PIL', 'KAS',
+    'BIR', 'LUX', 'MIR', 'TOR', 'LUH', 'BOR', 'SUD', 'YAR', 'TIK', 'SIV',
+  ];
   const generateCode = () => {
     let code;
-    do { code = randomBytes(4).toString('hex').toUpperCase(); } while (rooms.has(code));
+    do {
+      const bytes = randomBytes(3);
+      code = CODE_WORDS[bytes[0] % CODE_WORDS.length] + String(10 + (bytes[1] % 90));
+    } while (rooms.has(code));
     return code;
   };
+  const isValidCode = code => /^[A-Z0-9]{4,8}$/.test(code);
   const newMatchId = () => randomBytes(8).toString('hex');
 
   // ---------------------------------------------------------------------------
@@ -363,6 +375,9 @@ code{background:#172420;padding:1px 5px;border-radius:4px}li{margin:4px 0}a{colo
     }
     if (otherSideHumans.length === 0 && otherSideBots.length === 0) {
       return { error: ['NEED_OPPONENT', 'Потрібна друга сторона.'] };
+    }
+    if (hostSideHumans.length > 1 || otherSideHumans.length > 1) {
+      return { error: ['SHARED_ARMY', 'Двоє гравців в одній команді керуватимуть однією армією. Призначте різні команди (власник — 1, гість — 2).'] };
     }
     const side1IsAi = otherSideHumans.length === 0;
     const validPositions = new Set(Array.from({ length: POSITIONS_AVAILABLE }, (_, i) => i + 1));
@@ -708,7 +723,7 @@ code{background:#172420;padding:1px 5px;border-radius:4px}li{margin:4px 0}a{colo
         const code = generateCode(); room = { code, host: ws.playerId, password, players: new Map(), bots: new Map(), match: null }; rooms.set(code, room);
       } else {
         const code = typeof msg.code === 'string' ? msg.code.trim().toUpperCase() : '';
-        if (!/^[0-9A-F]{8}$/.test(code) || !(room = rooms.get(code))) { error(ws, 'NOT_FOUND', 'Кімнату не знайдено.'); return; }
+        if (!isValidCode(code) || !(room = rooms.get(code))) { error(ws, 'NOT_FOUND', 'Кімнату не знайдено.'); return; }
         if (room.match) { error(ws, 'MATCH_IN_PROGRESS', 'У цій кімнаті вже триває бій. Дочекайтеся його завершення.'); return; }
         if (members(room).length >= 6) { error(ws, 'FULL', 'Кімната вже заповнена.'); return; }
         if (room.password && password !== room.password) { error(ws, 'PASSWORD_REQUIRED', password ? 'Неправильний пароль кімнати.' : 'Для цієї кімнати потрібен пароль.'); return; }

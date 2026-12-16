@@ -170,11 +170,13 @@ test('match start explains unsupported team layouts instead of pretending to sta
   } finally { await app.close(); }
 });
 
-test('allied humans with a bot on the other team start with the bot attached to side 1', async () => {
+test('two humans on the same team are rejected: one army cannot be driven from two PCs', async () => {
   const app = createLobbyServer();
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   try {
-    // Both humans on team 1 (allies), bot on team 2.
+    // Both humans on team 1 (allies), bot on team 2. Sharing the host side means
+    // both PCs would command the same units at once (selection rings spawn on
+    // both screens, orders fight each other, shooting looks broken).
     const { host, guest } = await twoPlayerRoom(app, { teamB: 1 });
     host.send({ type: 'bot_add' });
     const room = await host.next('room', r => r.bots.length === 1);
@@ -184,16 +186,27 @@ test('allied humans with a bot on the other team start with the bot attached to 
     await host.next('room', r => r.players.every(p => p.ready) && r.bots.length === 1);
     await guest.next('room', r => r.players.every(p => p.ready) && r.bots.length === 1);
     host.send({ type: 'start' });
+    assert.equal((await host.next('error')).code, 'SHARED_ARMY');
+    // Assigning the guest a different team allows the match (bot on team 2 is the shared enemy side).
+    guest.send({ type: 'configure', team: 2 });
+    await host.next('room', r => r.players.some(p => p.team === 2));
+    await guest.next('room', r => r.players.some(p => p.team === 2));
+    host.send({ type: 'configure', ready: true }); guest.send({ type: 'configure', ready: true });
+    await host.next('room', r => r.players.some(p => p.team === 2) && r.players.every(p => p.ready));
+    await guest.next('room', r => r.players.some(p => p.team === 2) && r.players.every(p => p.ready));
+    host.send({ type: 'start' });
+    // Bot on the guest's side together with a human is unsupported; remove it first.
+    assert.equal((await host.next('error')).code, 'BOTS_WITH_HUMANS');
+    host.send({ type: 'bot_remove', id: bot.id });
+    await host.next('room', r => r.bots.length === 0);
+    await guest.next('room', r => r.bots.length === 0);
+    host.send({ type: 'configure', ready: true }); guest.send({ type: 'configure', ready: true });
+    await host.next('room', r => r.players.some(p => p.team === 2) && r.players.every(p => p.ready) && r.bots.length === 0);
+    await guest.next('room', r => r.players.some(p => p.team === 2) && r.players.every(p => p.ready) && r.bots.length === 0);
+    host.send({ type: 'start' });
     const started = await host.next('match_start');
     assert.equal(started.match.sides.length, 2);
-    assert.equal(started.match.sides[0].team, 1);
-    assert.equal(started.match.sides[0].members.length, 2, 'allied humans share the host side');
-    assert.equal(started.match.sides[1].ai, true, 'bot-only side is AI-controlled');
-    assert.equal(started.match.sides[1].difficulty, 'normal');
-    assert.equal(started.match.sides[1].bots.length, 1);
-    // Both humans are participants on side 0.
-    const sides = started.match.participants.map(p => p.side);
-    assert.deepEqual(sides, [0, 0]);
+    assert.notEqual(started.match.sides[0].team, started.match.sides[1].team);
     host.ws.close(); guest.ws.close();
   } finally { await app.close(); }
 });
