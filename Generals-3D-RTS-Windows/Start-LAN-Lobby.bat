@@ -24,12 +24,17 @@ if not exist "node_modules\ws\package.json" (
 echo Find this computer's IPv4 address below and give it to players on your LAN:
 ipconfig | findstr /i "IPv4"
 echo.
-echo The firewall may ask to allow Node.js on your private network.
+echo Windows Firewall: if Windows did not ask to allow Node.js, open an elevated (Admin) PowerShell
+echo and run the command printed below once. It allows TCP port 8080 on Private networks only.
+echo.
+echo   New-NetFirewallRule -DisplayName "Generals LAN 8080" -Direction Inbound -Protocol TCP -LocalPort 8080 -Action Allow -Profile Private
+echo.
+echo If Windows DOES show a firewall prompt, tick Private networks and click Allow access.
 echo Keep this server window open during the whole LAN battle: the host game runs the simulation.
-echo Keep this window open while using the lobby.
 echo Do not close this window: the battle ends if the server stops.
 echo.
 node server.mjs
 echo.
 echo The LAN server has stopped. If you see EADDRINUSE, another copy of the server is already running.
+echo If other PCs cannot connect: run the New-NetFirewallRule command from above in Admin PowerShell.
 pause

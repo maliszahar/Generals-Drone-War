@@ -30,7 +30,7 @@
 <body>
 <main>
   <h1>Generals 3D RTS — LAN-бій (тестова збірка)</h1>
-  <p>Архів із гілки <code>arena/d263f0c9-generals-drone-war</code>. Завантажте його на <b>обидва ПК</b>.</p>
+  <p>Архів із гілки <code>arena/d263f0c9-generals-drone-war</code> (оновлено після останніх правок). Завантажте його на <b>обидва ПК</b>.</p>
 
   <a class="btn" href="https://github.com/maliszahar/Generals-Drone-War/raw/arena/d263f0c9-generals-drone-war/Generals-3D-RTS-Windows.zip">
     ⬇ Завантажити для Windows (20 МБ)
@@ -41,8 +41,10 @@
   </a>
 
   <ol>
-    <li>Розпакуйте архів на обох ПК.</li>
-    <li>ПК-власник: <code>Start-LAN-Lobby.bat</code> (Node.js 20+, дозвольте Node у брандмауері для приватної мережі), потім <code>Play-Windows.bat</code>.</li>
+    <li>Розпакуйте архів на обох ПК (той самий свіжий архів).</li>
+    <li>ПК-власник: <code>Start-LAN-Lobby.bat</code> (потрібен Node.js 20+; <code>ws</code> уже в архіві). Дочекайтеся рядка <code>LAN lobby … on 0.0.0.0:8080</code>, вікно не закривайте. Потім <code>Play-Windows.bat</code>.</li>
+    <li><b>Брандмауер:</b> Windows часто <b>не питає</b> дозволу. Якщо другий ПК не бачить сервер — запустіть <code>Allow-LAN-Firewall.bat</code> (попросить права адміністратора, відкриє TCP 8080 для приватних мереж). Якщо Wi-Fi у Windows позначено як «Публічна мережа» — перемкніть на «Приватна».</li>
+    <li>Перевірка з другого ПК у браузері: <code>http://IP-власника:8080/health</code> → має бути <code>steppe-lobby</code>.</li>
     <li>Меню «LAN»: власник — «СТВОРИТИ» й передає IP + код; другий ПК — IP власника, код, «ПРИЄДНАТИСЬ».</li>
     <li>Власник — команда 1, гість — команда 2. Обидва «ГОТОВИЙ», власник — «LAN · СТАРТ».</li>
   </ol>
