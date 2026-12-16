@@ -28,8 +28,11 @@ try {
   Write-Host ''
   Write-Host ('OK: firewall rule "' + $ruleName + '" added (profile: ' + $profiles + ', TCP port 8080).')
   Write-Host 'Now start Start-LAN-Lobby.bat and check from the second PC: http://<this IP>:8080/health'
+  exit 0
 } catch {
   Write-Host ''
   Write-Host ('FAILED: ' + $_.Exception.Message)
-  Write-Host 'You can still try manually: Control Panel > Windows Defender Firewall > Advanced settings > Inbound Rules > New Rule.'
+  Write-Host 'If the message says Access is denied, run Allow-LAN-Firewall.bat by double-click and confirm the UAC prompt (Yes).'
+  Write-Host 'You can also try manually: Control Panel > Windows Defender Firewall > Advanced settings > Inbound Rules > New Rule.'
+  exit 1
 }
