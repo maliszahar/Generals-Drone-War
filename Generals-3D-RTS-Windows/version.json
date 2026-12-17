@@ -1,9 +1,15 @@
 {
-  "version": "1.1.7",
+  "version": "1.1.8",
   "channel": "beta",
   "date": "2026-12-17",
   "notes": "Виправлено помилку.",
   "changelog": [
+    {
+      "version": "1.1.8",
+      "date": "2026-12-17",
+      "type": "fix",
+      "notes": "Виправлено помилку."
+    },
     {
       "version": "1.1.7",
       "date": "2026-12-17",
@@ -45,12 +51,6 @@
       "date": "2026-12-17",
       "type": "fix",
       "notes": "Виправлено помилку."
-    },
-    {
-      "version": "1.1.0",
-      "date": "2026-12-17",
-      "type": "feature",
-      "notes": "Додано: система оновлень у грі — кнопка «Оновити», авто-перевірка при запуску, самооновлення Windows."
     }
   ],
   "windows": "https://raw.githubusercontent.com/maliszahar/Generals-Drone-War/arena/d263f0c9-generals-drone-war/Generals-3D-RTS-Windows.zip",
