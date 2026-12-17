@@ -2,6 +2,39 @@ const { app, BrowserWindow } = require('electron');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const net = require('node:net');
+const { spawn } = require('node:child_process');
+
+// The "Бій проти ботів" mode reuses the LAN lobby (host-authoritative battle
+// relay on :8080) for the bot AI + simulation. Play-Windows.bat starts it for
+// the Chrome path; here we also start it from the desktop .exe so the bot mode
+// works even when the game is launched directly as an executable.
+let lobbyProc = null;
+
+function ensureLobbyServer() {
+  const probe = net.connect(8080, '127.0.0.1');
+  let settled = false;
+  const finish = (alreadyUp) => {
+    if (settled) return;
+    settled = true;
+    try { probe.destroy(); } catch {}
+    if (alreadyUp) return; // someone else (e.g. Play-Windows.bat) already runs it
+    const lobbyDir = path.join(__dirname, '..', 'LAN-Lobby');
+    const exe = process.platform === 'win32' ? 'node.exe' : 'node';
+    try {
+      lobbyProc = spawn(exe, ['server.mjs'], { cwd: lobbyDir, stdio: 'ignore', windowsHide: true });
+      lobbyProc.on('error', () => { lobbyProc = null; });
+    } catch { lobbyProc = null; }
+  };
+  probe.once('connect', () => finish(true));
+  probe.once('error', () => finish(false));
+  probe.setTimeout(800);
+  probe.once('timeout', () => finish(false));
+}
+
+function stopLobbyServer() {
+  if (lobbyProc) { try { lobbyProc.kill(); } catch {} lobbyProc = null; }
+}
 
 const appDir = path.join(__dirname, '..', 'app');
 const mime = {
@@ -55,10 +88,12 @@ async function createWindow() {
   });
   win.setFullScreen(true);
   win.loadURL(`http://127.0.0.1:${port}/`);
+  ensureLobbyServer();
 }
 
 app.whenReady().then(createWindow);
 app.on('window-all-closed', () => {
   if (server) server.close();
+  stopLobbyServer();
   if (process.platform !== 'darwin') app.quit();
 });
