@@ -3,35 +3,15 @@ setlocal EnableExtensions
 title Generals 3D RTS - Steppe Frontier
 cd /d "%~dp0"
 
-echo ============================================================
-echo   Generals 3D RTS (Steppe Frontier)
-echo ============================================================
-echo.
-
-REM ---- Prefer the standalone desktop app (Electron): a real window, NOT a browser tab. ----
-if exist "%~dp0node_modules\electron" (
-  echo [OK] Desktop app (Electron) found. Launching the game window...
-  call npm start
-  goto :END
-)
-
-echo [..] Desktop app is not installed yet.
-echo [..] Installing it now (one-time download - can take a few minutes)...
-call npm install --no-audit --no-fund
-if exist "%~dp0node_modules\electron" (
-  echo [OK] Installed. Launching the game window...
-  call npm start
-  goto :END
-)
-
-echo [!] Could not install the desktop app (no internet?). Falling back to the browser version.
-echo.
-
-REM ---- Fallback: browser server mode ----
 set "PORT=48512"
 set "LANPORT=8080"
 set "LOG=%~dp0server.log"
 if exist "%LOG%" del /q "%LOG%" >nul 2>&1
+
+echo ============================================================
+echo   Generals 3D RTS (Steppe Frontier)
+echo ============================================================
+echo.
 
 echo [..] Closing any old processes on ports %PORT% and %LANPORT%...
 for /f "tokens=5" %%p in ('netstat -ano 2^>nul ^| findstr /r /c:":%PORT% .*LISTENING"') do taskkill /PID %%p /F >nul 2>&1
@@ -69,8 +49,31 @@ set HTTPOK=0
 powershell -NoProfile -Command "$c=try{(Invoke-WebRequest -Uri 'http://127.0.0.1:%PORT%/' -UseBasicParsing -TimeoutSec 3).StatusCode}catch{0}; if($c -eq 200){'OK'}" 2>nul | findstr /c:"OK" >nul
 if not errorlevel 1 set HTTPOK=1
 
-if %READY%==1 if %HTTPOK%==1 goto :OPEN
+if not %READY%==1 goto :FALLBACK
+if not %HTTPOK%==1 goto :FALLBACK
 
+echo [OK] Server is running. Opening the game in a fullscreen window...
+set "URL=http://127.0.0.1:%PORT%/"
+if exist "%ProgramFiles%\Google\Chrome\Application\chrome.exe" (
+  start "" "%ProgramFiles%\Google\Chrome\Application\chrome.exe" --app=%URL% --start-fullscreen
+  goto :DONE
+)
+if exist "%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe" (
+  start "" "%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe" --app=%URL% --start-fullscreen
+  goto :DONE
+)
+if exist "%ProgramFiles%\Microsoft\Edge\Application\msedge.exe" (
+  start "" "%ProgramFiles%\Microsoft\Edge\Application\msedge.exe" --app=%URL% --start-fullscreen
+  goto :DONE
+)
+if exist "%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe" (
+  start "" "%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe" --app=%URL% --start-fullscreen
+  goto :DONE
+)
+start "" "%URL%"
+goto :DONE
+
+:FALLBACK
 echo [!] Server did not start. Opening the game directly (file://) instead.
 set "GF=%~dp0app/index.html"
 set "GF=%GF:\=/%"
@@ -78,15 +81,10 @@ start "" "file:///%GF%"
 echo.
 echo Opened fallback: app/index.html
 echo (Battle vs bots needs the lobby server - install Node.js for it)
-goto :END
 
-:OPEN
-echo [OK] Server is running. Opening game...
-start "" "http://127.0.0.1:%PORT%/"
-
-:END
+:DONE
 echo.
-echo (Close the game window to exit.)
+echo Do not close this window while playing (it keeps the servers alive).
 echo.
 pause >nul
 exit /b 0
