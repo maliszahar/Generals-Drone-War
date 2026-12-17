@@ -1,9 +1,15 @@
 {
-  "version": "1.1.22",
+  "version": "1.1.23",
   "channel": "beta",
   "date": "2026-12-17",
-  "notes": "Виправлено синтаксичну помилку в збірці гри, через яку не запускався бій проти ботів.",
+  "notes": "Бій проти кількох ботів (кожен з власною базою) та виправлено кнопку й банер оновлення.",
   "changelog": [
+    {
+      "version": "1.1.23",
+      "date": "2026-12-17",
+      "type": "feature",
+      "notes": "Бій проти 2 ботів на карті «Три рубежі» — кожен бот має власну базу; карта на 6 гравців дозволить до 5 ботів. Виправлено авто-оновлення (кнопка «Оновити», банер доступного оновлення) та виліт із кімнати ботів після завантаження гри."
+    },
     {
       "version": "1.1.22",
       "date": "2026-12-17",
@@ -59,7 +65,7 @@
       "notes": "Виправлено помилку."
     }
   ],
-  "windows": "https://raw.githubusercontent.com/maliszahar/Generals-Drone-War/arena/d263f0c9-generals-drone-war/Generals-3D-RTS-Windows.zip",
-  "android": "https://raw.githubusercontent.com/maliszahar/Generals-Drone-War/arena/d263f0c9-generals-drone-war/Generals-3D-RTS-Android-APK.zip",
-  "download": "https://raw.githubusercontent.com/maliszahar/Generals-Drone-War/arena/d263f0c9-generals-drone-war/download.html"
+  "windows": "https://raw.githubusercontent.com/maliszahar/Generals-Drone-War/arena/a0ce824c-generals-drone-war/Generals-3D-RTS-Windows.zip",
+  "android": "https://raw.githubusercontent.com/maliszahar/Generals-Drone-War/arena/a0ce824c-generals-drone-war/Generals-3D-RTS-Android-APK.zip",
+  "download": "https://raw.githubusercontent.com/maliszahar/Generals-Drone-War/arena/a0ce824c-generals-drone-war/download.html"
 }

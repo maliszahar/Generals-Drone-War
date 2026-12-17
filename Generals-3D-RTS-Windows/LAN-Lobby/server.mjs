@@ -26,6 +26,11 @@ const MATCH_VIEW_LIMIT = 140000; // serialized JSON characters
 const MATCH_CHECKPOINT_LIMIT = 600000;
 const COMMAND_LIMIT = 16000;
 const POSITIONS_AVAILABLE = 3;
+// Map registry: how many bots fit depends on the map. "Три рубежі" has 3 base
+// sites, so 1 player can face up to 2 bots (each with its own base). The planned
+// 6-player map raises these limits to 5 bots automatically.
+const CURRENT_MAP = { id: 'tri-rubizhi', name: 'Три рубежі', positions: POSITIONS_AVAILABLE };
+const MAX_BOTS_FOR_MAP = Math.max(1, CURRENT_MAP.positions - 1);
 
 export function createLobbyServer({
   maxRooms = 128,
@@ -233,7 +238,8 @@ code{background:#172420;padding:1px 5px;border-radius:4px}li{margin:4px 0}a{colo
         color: p.color, ready: p.ready, connected: !!p.ws,
       })),
       bots: [...room.bots.values()].map(b => ({ ...b })),
-      maxPlayers: 6, maxBots: 4, positionsAvailable: POSITIONS_AVAILABLE,
+      maxPlayers: 6, maxBots: MAX_BOTS_FOR_MAP, positionsAvailable: POSITIONS_AVAILABLE,
+      map: CURRENT_MAP.name,
       mode: 'lan-host-authoritative', gameplayAvailable: true,
       match: publicMatch(room),
     };
@@ -375,6 +381,9 @@ code{background:#172420;padding:1px 5px;border-radius:4px}li{margin:4px 0}a{colo
     if (otherSideHumans.length > 0 && otherSideBots.length > 0) {
       return { error: ['BOTS_WITH_HUMANS', 'Боти на стороні, де є людина, поки не підтримуються.'] };
     }
+    if (otherSideHumans.length + otherSideBots.length > POSITIONS_AVAILABLE - 1) {
+      return { error: ['MAP_FULL', `На карті «${CURRENT_MAP.name}» (${CURRENT_MAP.positions} місця) вміщується не більше ${POSITIONS_AVAILABLE - 1} супротивників проти власника.`] };
+    }
     if (otherSideHumans.length === 0 && otherSideBots.length === 0) {
       return { error: ['NEED_OPPONENT', 'Потрібна друга сторона.'] };
     }
@@ -388,11 +397,22 @@ code{background:#172420;padding:1px 5px;border-radius:4px}li{margin:4px 0}a{colo
       for (const n of candidates) if (validPositions.has(n) && !exclude.has(n)) return n;
       return [...validPositions].find(n => !exclude.has(n)) ?? 1;
     };
-    const side0Site = pickAvailable(host.position);
+    const side0Site = pickAvailable(host.position, host.position == null
+      ? new Set([...room.bots.values()].map(b => b.position).filter(n => Number.isInteger(n)))
+      : new Set());
+    // One site per bot: the first bot claims the side's main site, every extra
+    // bot gets its own free site (each becomes a separate enemy base in game).
+    const usedSites = new Set([side0Site]);
+    const side1Bots = [];
+    for (const b of otherSideBots) {
+      const site = pickAvailable(b.position ?? null, usedSites);
+      usedSites.add(site);
+      side1Bots.push({ id: b.id, name: b.name, difficulty: b.difficulty, color: b.color, site });
+    }
     const side1Preferred = side1IsAi
       ? otherSideBots.map(b => b.position)
       : otherSideHumans.map(p => p.position);
-    const side1Site = pickAvailable(side1Preferred, new Set([side0Site]));
+    const side1Site = side1Bots.length ? side1Bots[0].site : pickAvailable(side1Preferred, new Set([side0Site]));
     const matchId = newMatchId();
     const aiDifficulty = side1IsAi
       ? (otherSideBots.find(b => ['easy', 'normal', 'hard'].includes(b.difficulty))?.difficulty ?? 'normal')
@@ -406,7 +426,7 @@ code{background:#172420;padding:1px 5px;border-radius:4px}li{margin:4px 0}a{colo
       {
         index: 1, team: otherTeam, site: side1Site, ai: side1IsAi, difficulty: aiDifficulty,
         members: otherSideHumans.map(p => p.id),
-        bots: otherSideBots.map(b => ({ id: b.id, name: b.name, difficulty: b.difficulty, color: b.color })),
+        bots: side1Bots,
       },
     ];
     const participants = new Map();
@@ -667,13 +687,14 @@ code{background:#172420;padding:1px 5px;border-radius:4px}li{margin:4px 0}a{colo
         if (room.match) { error(ws, 'MATCH_IN_PROGRESS', 'Матч уже триває.'); return; }
         if (room.host !== ws.playerId) { error(ws, 'NOT_HOST', 'Керувати ботами може лише власник.'); return; }
         if (msg.type === 'bot_add') {
-          if (room.bots.size >= 4) { error(ws, 'BOT_LIMIT', 'Максимум чотири боти.'); return; }
+          if (room.bots.size >= MAX_BOTS_FOR_MAP) { error(ws, 'BOT_LIMIT', `На карті «${CURRENT_MAP.name}» (${CURRENT_MAP.positions} місця) — максимум ${MAX_BOTS_FOR_MAP} боти. Карта на 6 гравців дозволить до 5.`); return; }
           if (members(room).length >= 6) { error(ws, 'FULL', 'У кімнаті немає вільних місць.'); return; }
           const id = randomBytes(8).toString('hex');
           const used = new Set(members(room).map(p => p.position));
           const hostTeam = room.players.get(room.host)?.team ?? 1;
-          const team = [1, 2, 3, 4, 5, 6].find(n => n !== hostTeam && !members(room).some(p => p.team === n))
-            ?? [1, 2, 3, 4, 5, 6].find(n => !members(room).some(p => p.team === n)) ?? hostTeam;
+          // All bots join the same opposing team (the map has exactly two sides).
+          const team = [1, 2, 3, 4, 5, 6].find(n => n !== hostTeam && ![...room.players.values()].some(p => p.team === n))
+            ?? [1, 2, 3, 4, 5, 6].find(n => n !== hostTeam) ?? hostTeam;
           room.bots.set(id, { id, name: 'Бот', position: [1, 2, 3].find(n => !used.has(n)) ?? null, team, army: 'ukraine', color: freeColor(room), difficulty: 'normal' });
         } else {
           const bot = room.bots.get(msg.id);

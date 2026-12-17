@@ -37,6 +37,9 @@ function stopLobbyServer() {
 }
 
 const appDir = path.join(__dirname, '..', 'app');
+const gameDir = path.join(__dirname, '..');
+let selfUpdate;
+try { ({ applyUpdateFromUrl: selfUpdate } = require('./updater.cjs')); } catch { selfUpdate = null; }
 const mime = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
@@ -56,6 +59,36 @@ function startEmbeddedServer() {
   return new Promise((resolve) => {
     server = http.createServer((req, res) => {
       const urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
+      // POST /api/self-update: download a release zip and replace the game files.
+      if (req.method === 'POST' && urlPath === '/api/self-update') {
+        let body = '';
+        req.on('data', c => { body += c; if (body.length > 4096) req.destroy(); });
+        req.on('end', async () => {
+          if (!selfUpdate) {
+            res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: 'Self-update module missing.' }));
+            return;
+          }
+          let url;
+          try { url = JSON.parse(body || '{}').url; } catch { url = null; }
+          if (typeof url !== 'string' || !url) {
+            res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: 'Missing update url.' }));
+            return;
+          }
+          try {
+            await selfUpdate(url, gameDir);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true }));
+            // Relaunch so the fresh files are loaded from disk.
+            setTimeout(() => { try { app.relaunch(); } catch {} app.exit(0); }, 600);
+          } catch (err) {
+            res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: String((err && err.message) || err) }));
+          }
+        });
+        return;
+      }
       const rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
       const full = path.join(appDir, rel);
       if (!full.startsWith(appDir) || !fs.existsSync(full)) {

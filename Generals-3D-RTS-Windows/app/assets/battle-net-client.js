@@ -220,6 +220,18 @@ function ensureLaunchFromWindow() {
     const otherSite = side === 0 ? side1.site : side0.site;
     state.sites = { player: sites[ownSite] || sites[1], enemy: sites[otherSite] || sites[2] };
   }
+  // Multi-bot battles: every extra bot on the enemy side gets its own base on a
+  // free map site. The engine keeps two sides, so the bots share the enemy side
+  // while each keeps a separate base. The planned 6-player map allows 5 bots.
+  const enemyBots = Array.isArray(side1.bots) ? side1.bots : [];
+  const takenSites = new Set([side0.site, side1.site]);
+  const extraEnemySites = [];
+  for (const bot of enemyBots.slice(1)) {
+    let site = bot && Number.isInteger(bot.site) && !takenSites.has(bot.site) ? bot.site : null;
+    if (site == null) site = [1, 2, 3, 4, 5, 6].find(n => !takenSites.has(n) && sites[n]) ?? null;
+    if (site != null && sites[site]) { takenSites.add(site); extraEnemySites.push(sites[site]); }
+  }
+  state.enemyExtraSites = role === 'host' ? extraEnemySites : [];
 }
 
 const isHost = () => state.mode === 'host' && state.role === 'host';
@@ -276,6 +288,10 @@ function aiEnabled() {
 function guestSideHuman() {
   ensureLaunchFromWindow();
   return state.mode === 'host' && state.side1Human;
+}
+function enemyExtraSites() {
+  ensureLaunchFromWindow();
+  return Array.isArray(state.enemyExtraSites) ? state.enemyExtraSites : [];
 }
 
 // ---------------------------------------------------------------------------
@@ -355,7 +371,9 @@ function applyAiDifficulty() {
   const side1 = state.match.sides.find(s => s.index === 1);
   const difficulty = side1 && side1.difficulty;
   const scale = difficulty === 'easy' ? 0.72 : difficulty === 'hard' ? 1.4 : 1;
-  ai.maxTanks = difficulty === 'easy' ? 7 : difficulty === 'hard' ? 13 : 10;
+  // More bots on the enemy side → a stronger enemy: every extra bot adds tanks.
+  const extraBots = Math.max(0, (Array.isArray(side1 && side1.bots) ? side1.bots.length : 1) - 1);
+  ai.maxTanks = (difficulty === 'easy' ? 7 : difficulty === 'hard' ? 13 : 10) + extraBots * 4;
   if (!ai.__netWrapped) {
     const orig = ai.update.bind(ai);
     ai.update = dt => orig(dt * scale);
@@ -1567,5 +1585,5 @@ export function installBattleNetwork(ctx) {
 
 export const battleNet = Object.freeze({
   siteForTeam, cameraStart, teamGetsCrane, teamHasExtras, enemyAutoTarget, enemyRetaliates, aiBase,
-  aiEnabled, guestSideHuman, isHost, isGuest, guestTick, hostEnded,
+  aiEnabled, guestSideHuman, enemyExtraSites, isHost, isGuest, guestTick, hostEnded,
 });
