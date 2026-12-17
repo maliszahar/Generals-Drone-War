@@ -6,7 +6,7 @@
   const panel = root.querySelector('.sm-panel');
   let sound = true, voices = true, alert = true;
   let autoUpdate = (() => { try { return localStorage.getItem('generals-auto-update-v1') !== 'false'; } catch { return true; } })();
-  const GAME_VERSION = '1.1.0';
+  const GAME_VERSION = '1.1.1';
   const UPDATE_MANIFEST_URL = 'https://raw.githubusercontent.com/maliszahar/Generals-Drone-War/arena/d263f0c9-generals-drone-war/version.json';
   const U = (typeof window !== 'undefined' && window.GeneralsUpdater) || null;
   let remoteManifest = null;
@@ -199,8 +199,12 @@
   document.getElementById('btn-quit-game')?.addEventListener('click', quitGame);
   function updateReady() {
     const launch = panel.querySelector('[data-action="start"]');
-    if (launch && ready) { launch.disabled = false; launch.textContent = 'ПОЧАТИ БІЙ  →'; }
-    const solo = panel.querySelector('[data-action="lan-solo-test"]'); if (solo && ready) solo.disabled = false;
+    if (launch) {
+      if (ready) { launch.disabled = false; launch.textContent = 'ПОЧАТИ БІЙ  →'; }
+      else if (window.__steppeInitError) { launch.disabled = true; launch.textContent = 'ПОМИЛКА ІНІЦІАЛІЗАЦІЇ'; launch.title = window.__steppeInitError; }
+      else { launch.disabled = true; launch.textContent = 'ПІДГОТОВКА ГРИ…'; }
+    }
+    const solo = panel.querySelector('[data-action="lan-solo-test"]'); if (solo) solo.disabled = !ready;
   }
   root.addEventListener('click', e => {
     const button = e.target.closest('button'); if (!button) return;
@@ -236,6 +240,8 @@
   // Keep menu interaction from triggering game shortcuts or map input.
   ['keydown','keyup','pointerdown','pointerup','pointermove','wheel','contextmenu'].forEach(type => root.addEventListener(type, e => e.stopPropagation()));
   window.addEventListener('steppe-ready', () => { ready = true; updateReady(); if (pendingStart) { const launch = pendingStart; launchNetworkMatch(launch); return; } const saved=savedLobby(); if(saved && !window.__steppeSkipResumePrompt) show(saved.mode==='internet'?'internet':'online'); });
+  if (window.__steppeReady) { ready = true; updateReady(); }
+  setTimeout(updateReady, 4000); // показати помилку ініціалізації гри, якщо вона була
   // Авто-перевірка оновлень при запуску (увімкнено за замовчуванням).
   if (autoUpdate) setTimeout(() => { try { checkForUpdate(false); } catch {} }, 1800);
 })();
