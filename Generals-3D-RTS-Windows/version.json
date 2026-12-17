@@ -1,9 +1,15 @@
 {
-  "version": "1.1.8",
+  "version": "1.1.9",
   "channel": "beta",
   "date": "2026-12-17",
   "notes": "Виправлено помилку.",
   "changelog": [
+    {
+      "version": "1.1.9",
+      "date": "2026-12-17",
+      "type": "fix",
+      "notes": "Виправлено помилку."
+    },
     {
       "version": "1.1.8",
       "date": "2026-12-17",
@@ -45,12 +51,6 @@
       "date": "2026-12-17",
       "type": "feature",
       "notes": "Додано: ярлик на робочий стіл з іконкою; автоматичне створення релізів."
-    },
-    {
-      "version": "1.1.1",
-      "date": "2026-12-17",
-      "type": "fix",
-      "notes": "Виправлено помилку."
     }
   ],
   "windows": "https://raw.githubusercontent.com/maliszahar/Generals-Drone-War/arena/d263f0c9-generals-drone-war/Generals-3D-RTS-Windows.zip",
