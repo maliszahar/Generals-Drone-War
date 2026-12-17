@@ -1,0 +1,9 @@
+{
+  "version": "1.0.0",
+  "channel": "beta",
+  "date": "2026-12-17",
+  "notes": "Плаваюча кнопка покращення танка, винайдений апгрейд Т-80, 5-рівневі покращення банку, система оновлень.",
+  "windows": "https://raw.githubusercontent.com/maliszahar/Generals-Drone-War/arena/d263f0c9-generals-drone-war/Generals-3D-RTS-Windows.zip",
+  "android": "https://raw.githubusercontent.com/maliszahar/Generals-Drone-War/arena/d263f0c9-generals-drone-war/Generals-3D-RTS-Android-APK.zip",
+  "download": "https://raw.githubusercontent.com/maliszahar/Generals-Drone-War/arena/d263f0c9-generals-drone-war/download.html"
+}
