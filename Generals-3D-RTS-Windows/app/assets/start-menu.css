@@ -56,3 +56,6 @@
 .sm-update-banner button{ padding:9px 16px; border:0; border-radius:10px; background:#37d67a; color:#06231a; font-weight:700; cursor:pointer; white-space:nowrap; }
 .sm-update-close{ background:transparent !important; color:#bfe9d6 !important; font-size:16px; padding:4px 8px !important; }
 .sm-update-close:hover{ color:#fff !important; }
+
+/* Separate single-player battle setup; the lobby data stays local and hidden. */
+.bots-panel .lan-settings-preview{background:#172620;border:1px solid #a99c6a66;padding:8px 12px}.bots-panel .lan-preview-row{min-height:38px}.bots-panel .lan-map>span{font-weight:700;letter-spacing:.08em}.bots-panel .lan-map-board{margin-top:12px}.bots-panel [data-action="lan-start"]{width:100%;min-height:48px;background:#bca05c;border:1px solid #dfc27b;color:#111a17!important;margin-top:12px}.bots-panel [data-action="lan-start"]:disabled{opacity:.5;cursor:not-allowed}.bots-panel #lan-start-reason{color:#e7c88a}
