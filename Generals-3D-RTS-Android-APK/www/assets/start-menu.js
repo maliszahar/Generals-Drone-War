@@ -170,8 +170,18 @@
     } else {
       const address=action === 'create' ? '127.0.0.1' : host;
       if(!/^[a-zA-Z0-9.-]+(?::[0-9]{1,5})?$/.test(address)){status.textContent='Вкажи IP сервера.';return;}
-      if(location.protocol==='https:'){status.textContent='Відкрий гру локально: HTTPS блокує незахищений LAN-сервер.';return;}
-      url='ws://'+address+(address.includes(':')?'':':8080')+'/lobby';
+      const isLoopback=/^(127\.0\.0\.1|localhost)$/.test(address);
+      const pageRemote=typeof location!=='undefined'&&!!location.hostname&&!/^(127\.0\.0\.1|localhost)$/.test(location.hostname);
+      if(isLoopback&&pageRemote&&/^\d+-/.test(location.hostname)){
+        // Live preview: the game page is served from a remote preview host while
+        // the LAN lobby runs beside it in the sandbox. Reach the lobby through
+        // the same preview host naming (port prefix names the sandbox port).
+        const scheme=location.protocol==='https:'?'wss':'ws';
+        url=scheme+'://'+location.hostname.replace(/^\d+/,'8080')+'/lobby';
+      } else {
+        if(location.protocol==='https:'){status.textContent='Відкрий гру локально: HTTPS блокує незахищений LAN-сервер.';return;}
+        url='ws://'+address+(address.includes(':')?'':':8080')+'/lobby';
+      }
     }
     const keepDeadline=lobbyRetryDeadline, keepAttempts=lobbyRetryAttempts;
     closeLobby(); if(action==='resume'&&keepDeadline){ lobbyRetryDeadline=keepDeadline; lobbyRetryAttempts=keepAttempts; }
