@@ -1,8 +1,8 @@
 {
-  "version": "1.1.1",
+  "version": "1.1.2",
   "channel": "beta",
   "date": "2026-12-17",
-  "notes": "Виправлено запуск бою: кнопка «Почати бій» тепер надійно вмикається (гонка події steppe-ready виправлена), показ помилки ініціалізації замість зависання.",
+  "notes": "Додано .bat «Створити ярлик на робочий стіл» з іконкою (icon.ico) і скрипт авторелізу release.cjs",
   "windows": "https://raw.githubusercontent.com/maliszahar/Generals-Drone-War/arena/d263f0c9-generals-drone-war/Generals-3D-RTS-Windows.zip",
   "android": "https://raw.githubusercontent.com/maliszahar/Generals-Drone-War/arena/d263f0c9-generals-drone-war/Generals-3D-RTS-Android-APK.zip",
   "download": "https://raw.githubusercontent.com/maliszahar/Generals-Drone-War/arena/d263f0c9-generals-drone-war/download.html"
