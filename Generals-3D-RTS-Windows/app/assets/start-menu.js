@@ -6,7 +6,7 @@
   const panel = root.querySelector('.sm-panel');
   let sound = true, voices = true, alert = true;
   let autoUpdate = (() => { try { return localStorage.getItem('generals-auto-update-v1') !== 'false'; } catch { return true; } })();
-  const GAME_VERSION = '1.1.20';
+  const GAME_VERSION = '1.1.21';
   const UPDATE_MANIFEST_URL = 'https://raw.githubusercontent.com/maliszahar/Generals-Drone-War/arena/d263f0c9-generals-drone-war/version.json';
   const U = (typeof window !== 'undefined' && window.GeneralsUpdater) || null;
   let remoteManifest = null;
@@ -34,13 +34,14 @@
   }
   function openExternal(url){ try { if(window.appShell && window.appShell.openExternal){ window.appShell.openExternal(url); return; } } catch {} window.open(url, '_blank', 'noopener'); }
   async function triggerUpdate(){
-    if(!remoteManifest){ try { remoteManifest = await fetchManifest(); } catch { openExternal(UPDATE_MANIFEST_URL.replace(/version\.json$/,'download.html')); return; } }
+    if(!remoteManifest){ try { remoteManifest = await fetchManifest(); } catch { const status=panel.querySelector('#update-status'); if(status) status.textContent='Не вдалося перевірити оновлення. Перевірте інтернет.'; return; } }
     const isAndroid = (typeof navigator!=='undefined' && /Android/i.test(navigator.userAgent) && remoteManifest.android);
     const zip = isAndroid ? remoteManifest.android : remoteManifest.windows;
-    const fallback = remoteManifest.download || remoteManifest.windows;
+    const fallback = zip;
     try { const r = await fetch(location.origin + '/api/self-update', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ platform: isAndroid ? 'android' : 'windows', url: zip }) });
       if(r.ok){ const b=root.querySelector('#update-banner'); if(b) b.querySelector('.sm-update-ver').textContent='Оновлення завантажено. Перезавантаження…'; setTimeout(()=>{ try{ location.reload(); }catch{} }, 700); return; } } catch {}
-    openExternal(fallback);
+    const status=panel.querySelector('#update-status'); if(status) status.textContent='Автоматичне встановлення недоступне. Завантажте архів і замініть файли гри вручну.';
+    if(fallback) openExternal(fallback);
   }
   function fillChangelog(box){
     const m = remoteManifest;
