@@ -1,17 +1,29 @@
-@echo off
+﻿@echo off
 chcp 65001 >nul
 setlocal EnableExtensions
 title Generals 3D RTS - Steppe Frontier
 cd /d "%~dp0"
 
 set "PORT=48512"
+set "LANPORT=8080"
 set "LOG=%~dp0server.log"
 if exist "%LOG%" del /q "%LOG%" >nul 2>&1
 
-echo ============================================
+echo ============================================================
 echo   Generals 3D RTS (Steppe Frontier)
-echo ============================================
+echo ============================================================
 echo.
+
+echo [..] Zakryvayemo stari protsesy, shcho trymayut' nashi porty...
+for /f "tokens=5" %%p in ('netstat -ano 2^>nul ^| findstr /r /c:":%PORT% .*LISTENING"') do (
+  echo [..] Zakinchuyu staryy protses (PID %%p) na portu %PORT%...
+  taskkill /PID %%p /F >nul 2>&1
+)
+for /f "tokens=5" %%p in ('netstat -ano 2^>nul ^| findstr /r /c:":%LANPORT% .*LISTENING"') do (
+  echo [..] Zakinchuyu staryy protses (PID %%p) na portu %LANPORT%...
+  taskkill /PID %%p /F >nul 2>&1
+)
+timeout /t 1 >nul 2>&1
 
 node -v >nul 2>nul
 if %errorlevel%==0 (
@@ -20,7 +32,7 @@ if %errorlevel%==0 (
   echo [..] Zapusk servera hry (port %PORT%)...
   start "Generals Game Server" /B cmd /c "node \"%~dp0server.mjs\" > \"%LOG%\" 2>&1"
   if exist "%~dp0LAN-Lobby\server.mjs" (
-    echo [..] Zapusk LAN-lobi dlya botiv (port 8080)...
+    echo [..] Zapusk LAN-lobi dlya botiv (port %LANPORT%)...
     start "Generals LAN Lobby" /B cmd /c "node \"%~dp0LAN-Lobby\server.mjs\" > \"%~dp0lan-lobby.log\" 2>&1"
   )
   goto :WAIT
@@ -36,9 +48,13 @@ start "Generals Game Server" /B cmd /c "powershell -NoProfile -ExecutionPolicy B
 echo.
 echo [..] Ochykuyemo server (port %PORT%)...
 set READY=0
-for /L %%i in (1,1,20) do (
+for /L %%i in (1,1,30) do (
   netstat -ano 2>nul | findstr /r /c:":%PORT% .*LISTENING" >nul
-  if not errorlevel 1 set READY=1
+  if not errorlevel 1 (
+    set READY=1
+  ) else (
+    timeout /t 1 >nul 2>&1
+  )
 )
 if %READY%==1 goto :OPEN
 goto :FAIL
