@@ -10,6 +10,30 @@ import { createEnvironment } from './scene.js';
 import { buildCar } from './car/assemble.js';
 import { setLightsOn } from './car/lights.js';
 
+/* ============================================================
+ *  Fatal-error surfacing: any uncaught exception (module top-level
+ *  or first frames) is shown on screen instead of leaving an
+ *  eternal black loader.  Registered before anything else runs.
+ * ============================================================ */
+function showFatal(msg) {
+  try {
+    let el = document.getElementById('fatal');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'fatal';
+      el.style.cssText =
+        'position:fixed;left:12px;right:12px;bottom:12px;z-index:200;' +
+        'background:rgba(120,10,14,.94);color:#ffd9db;border:1px solid #ff6b70;' +
+        'border-radius:8px;padding:12px 16px;font:13px/1.5 ui-monospace,Consolas,monospace;' +
+        'white-space:pre-wrap;word-break:break-word;';
+      document.body.appendChild(el);
+    }
+    el.textContent = 'ARIYA runtime error:\n' + msg;
+  } catch (_) { /* noop */ }
+}
+window.addEventListener('error', (e) => showFatal(e.message || String(e.error)));
+window.addEventListener('unhandledrejection', (e) => showFatal(String(e.reason)));
+
 /* ============================================================ */
 const app = document.getElementById('app');
 
@@ -40,7 +64,7 @@ controls.autoRotateSpeed = 0.9;
 
 /* ---------- materials & scene ---------- */
 const mats = createMaterials();
-const { scene } = createEnvironment(mats);
+const { scene } = createEnvironment(mats, renderer);
 
 /* ---------- vehicle (LOD0 + LOD1) ---------- */
 const lod = new THREE.LOD();

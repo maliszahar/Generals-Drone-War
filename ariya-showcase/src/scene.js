@@ -4,12 +4,15 @@ import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLigh
 
 /* Studio environment: IBL + key/fill/rim lights + floor + contact shadow */
 
-export function createEnvironment(mats) {
+export function createEnvironment(mats, renderer) {
   const scene = new THREE.Scene();
   scene.background = mats.bgTex;
 
   // image-based lighting from RoomEnvironment
-  const pmrem = new THREE.PMREMGenerator();
+  // (PMREMGenerator REQUIRES the renderer in three >= 0.16x — without it
+  //  fromScene() throws "Cannot read properties of undefined (reading
+  //  'autoClear')" and the whole module dies before the loader hides)
+  const pmrem = new THREE.PMREMGenerator(renderer);
   const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
   scene.environment = envTex;
   scene.environmentIntensity = 0.85;
