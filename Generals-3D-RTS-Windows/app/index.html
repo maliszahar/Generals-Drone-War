@@ -8,6 +8,18 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <title>GENERALS 3D RTS — Степовий Рубіж</title>
+    <script>
+      // Record initialization errors before the game module starts.
+      window.addEventListener('error', function (event) {
+        if (!window.__steppeReady && !window.__steppeInitError) {
+          var target = event.target;
+          window.__steppeInitError = event.message || (target && (target.src || target.href) ? 'Не вдалося завантажити файл гри' : 'Невідома помилка запуску');
+        }
+      }, true);
+      window.addEventListener('unhandledrejection', function (event) {
+        if (!window.__steppeReady && !window.__steppeInitError) window.__steppeInitError = String(event.reason && event.reason.message || event.reason || 'Помилка запуску');
+      });
+    </script>
     <script type="module" crossorigin src="./assets/index-GQjWxLJN.js?rev=20271216"></script>
     <link rel="stylesheet" crossorigin href="./assets/index-BRGof151.css">
     <link rel="stylesheet" href="./assets/t80bv.css?rev=20271216">

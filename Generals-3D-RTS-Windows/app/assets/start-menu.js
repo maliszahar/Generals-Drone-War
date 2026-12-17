@@ -6,7 +6,7 @@
   const panel = root.querySelector('.sm-panel');
   let sound = true, voices = true, alert = true;
   let autoUpdate = (() => { try { return localStorage.getItem('generals-auto-update-v1') !== 'false'; } catch { return true; } })();
-  const GAME_VERSION = '1.1.19';
+  const GAME_VERSION = '1.1.20';
   const UPDATE_MANIFEST_URL = 'https://raw.githubusercontent.com/maliszahar/Generals-Drone-War/arena/d263f0c9-generals-drone-war/version.json';
   const U = (typeof window !== 'undefined' && window.GeneralsUpdater) || null;
   let remoteManifest = null;
@@ -207,9 +207,18 @@
       return;
     }
     pendingStart = launch;
-    const reasonEl = panel.querySelector('#lan-start-reason');
-    if (reasonEl) reasonEl.textContent = 'Гра ще завантажується… бій почнеться автоматично, зачекайте кілька секунд.';
-    else { const st = panel.querySelector('#lan-status'); if (st) st.textContent = 'Гра ще завантажується… бій почнеться автоматично, зачекайте кілька секунд.'; }
+    const reasonEl = panel.querySelector('#lan-start-reason') || panel.querySelector('#lan-status');
+    const startedWaiting = Date.now();
+    const showLoadingStatus = () => {
+      if (pendingStart !== launch || !reasonEl || !reasonEl.isConnected) return;
+      const error = window.__steppeInitError;
+      const progress = document.querySelector('#loading-text')?.textContent?.trim();
+      if (error) reasonEl.textContent = 'Помилка запуску гри: ' + error;
+      else if (Date.now() - startedWaiting > 30000) reasonEl.textContent = 'Гра завантажується довше 30 секунд. ' + (progress || 'Немає повідомлення про стан.') + ' Якщо нічого не змінюється, надішліть цей текст.';
+      else reasonEl.textContent = 'Гра ще завантажується' + (progress ? ': ' + progress : '…') + ' Бій почнеться автоматично.';
+      setTimeout(showLoadingStatus, 1000);
+    };
+    showLoadingStatus();
   }
   const colorValues={blue:'#2574cc',red:'#bc3939',green:'#3c9752',yellow:'#b99520',purple:'#884eb2',orange:'#cd6c26'};
   const colorNames={blue:'Синій',red:'Червоний',green:'Зелений',yellow:'Жовтий',purple:'Фіолетовий',orange:'Помаранчевий'};
