@@ -1,9 +1,15 @@
 {
-  "version": "1.1.13",
+  "version": "1.1.14",
   "channel": "beta",
   "date": "2026-12-17",
   "notes": "Виправлено помилку.",
   "changelog": [
+    {
+      "version": "1.1.14",
+      "date": "2026-12-17",
+      "type": "fix",
+      "notes": "Виправлено помилку."
+    },
     {
       "version": "1.1.13",
       "date": "2026-12-17",
@@ -45,12 +51,6 @@
       "date": "2026-12-17",
       "type": "fix",
       "notes": "Виправлено помилку."
-    },
-    {
-      "version": "1.1.6",
-      "date": "2026-12-17",
-      "type": "feature",
-      "notes": "Додано: у режимі «Бій проти ботів» прибрано зайвий LAN-інтерфейс (карта-сітка, вибір кольору, список гравців) — лише команда, боти й складність та кнопка «ПОЧАТИ БІЙ»; бій із ботами запускається автоматично."
     }
   ],
   "windows": "https://raw.githubusercontent.com/maliszahar/Generals-Drone-War/arena/d263f0c9-generals-drone-war/Generals-3D-RTS-Windows.zip",
