@@ -1,23 +1,32 @@
-﻿@echo off
-chcp 65001 >nul
+@echo off
+setlocal
 cd /d "%~dp0"
 echo ============================================================
-echo   Diagnostyka zapusku servera (peredniy rezhym)
+echo   Generals 3D RTS - Launch Diagnostics
 echo ============================================================
 echo.
-echo Tse vikno zapustyt' server.mjs bez poserednykiv.
-echo Yakshcho z'yavyt'sya pomylka - skopiyuy yiyi ta nadishly meni.
+echo This checks whether the game server can run on this PC.
 echo.
 echo --- node -v ---
 node -v
+if errorlevel 1 (
+  echo.
+  echo [RESULT] Node.js is NOT installed on this PC.
+  echo   The server (server.mjs) cannot run, BUT the game still
+  echo   works by opening app/index.html directly in a browser.
+  echo   Optional: install Node.js 20+ from https://nodejs.org
+  echo.
+  echo --- trying built-in PowerShell server (no Node needed) ---
+  echo   (press Ctrl+C to stop it)
+  echo.
+  powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0server.ps1"
+) else (
+  echo.
+  echo --- running server.mjs in the foreground ---
+  echo   (press Ctrl+C to stop it)
+  echo.
+  node "%~dp0server.mjs"
+)
 echo.
-echo --- zapusk server.mjs ---
-node server.mjs
-echo.
-echo (Kod zaverstennya: %errorlevel%)
-echo.
-echo Yakshcho pobachyte "EADDRINUSE" - port zaynyat starym protsesom.
-echo Zakryyte tse vikno, zakinchte vsi protsesy node.exe u Dyspetcheri zavdan',
-echo abo prosto zapustit' Play-Windows.bat (vin teper sam zakinchuye stari protsesy).
-echo.
+echo (exit code: %errorlevel%)
 pause

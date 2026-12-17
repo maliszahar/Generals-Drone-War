@@ -1,9 +1,15 @@
 {
-  "version": "1.1.11",
+  "version": "1.1.12",
   "channel": "beta",
   "date": "2026-12-17",
   "notes": "Виправлено помилку.",
   "changelog": [
+    {
+      "version": "1.1.12",
+      "date": "2026-12-17",
+      "type": "fix",
+      "notes": "Виправлено помилку."
+    },
     {
       "version": "1.1.11",
       "date": "2026-12-17",
@@ -45,12 +51,6 @@
       "date": "2026-12-17",
       "type": "feature",
       "notes": "Додано: єдиний режим «Бій проти ботів» замість окремих «Бій» і «Боти» — без кімнат, кодів і паролів; налаштування команди та складності ботів, як у LAN."
-    },
-    {
-      "version": "1.1.4",
-      "date": "2026-12-17",
-      "type": "feature",
-      "notes": "Додано: режим «Боти» — бій проти комп’ютера з вибором складності (аналог LAN, але з ботами); надійний ярлик на робочий стіл."
     }
   ],
   "windows": "https://raw.githubusercontent.com/maliszahar/Generals-Drone-War/arena/d263f0c9-generals-drone-war/Generals-3D-RTS-Windows.zip",
