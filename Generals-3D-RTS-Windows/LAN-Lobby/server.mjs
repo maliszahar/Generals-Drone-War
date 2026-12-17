@@ -349,7 +349,9 @@ code{background:#172420;padding:1px 5px;border-radius:4px}li{margin:4px 0}a{colo
   function buildMatch(room) {
     const humans = [...room.players.values()];
     const online = humans.filter(p => p.ws);
-    if (humans.length < 2) return { error: ['NEED_PLAYERS', 'Потрібно щонайменше два гравці в кімнаті.'] };
+    const hasOpponent = humans.length >= 2 || room.bots.size >= 1;
+    if (humans.length < 1) return { error: ['NEED_PLAYERS', 'Потрібен хоча б один гравець у кімнаті.'] };
+    if (!hasOpponent) return { error: ['NEED_OPPONENT', 'Потрібен супротивник — другий гравець або бот на іншій команді.'] };
     if (online.length !== humans.length) return { error: ['PLAYER_OFFLINE', 'Дочекайтеся повернення всіх гравців.'] };
     if (!humans.every(p => p.ready)) return { error: ['NEED_READY', 'Усі гравці мають підтвердити готовність.'] };
     const host = room.players.get(room.host);

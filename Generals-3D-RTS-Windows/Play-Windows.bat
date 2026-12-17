@@ -7,6 +7,10 @@ node -v >nul 2>nul
 if %errorlevel%==0 (
   echo [OK] Launching built-in Node.js server...
   start /B "" node "%~dp0server.mjs"
+  if exist "%~dp0LAN-Lobby\server.mjs" (
+    echo [OK] Запуск LAN-лобі (режим "Боти") на порту 8080...
+    start /B "" node "%~dp0LAN-Lobby\server.mjs"
+  )
   goto :OPEN_BROWSER
 )
 
