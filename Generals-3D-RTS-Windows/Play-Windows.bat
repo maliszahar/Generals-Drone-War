@@ -11,10 +11,18 @@ if errorlevel 1 goto :no_node
 where npm >nul 2>&1
 if errorlevel 1 goto :no_npm
 if exist "%~dp0node_modules\electron\dist\electron.exe" goto :launch
+if exist "%~dp0node_modules\electron\install.js" goto :install_electron
 
 echo Installing the desktop app. This may take several minutes.
 echo Please keep this window open.
 call npm install --include=dev --no-audit --no-fund
+if errorlevel 1 goto :install_error
+if exist "%~dp0node_modules\electron\dist\electron.exe" goto :launch
+
+:install_electron
+echo Downloading Electron desktop runtime...
+if not exist "%~dp0node_modules\electron\install.js" goto :install_error
+node "%~dp0node_modules\electron\install.js"
 if errorlevel 1 goto :install_error
 if not exist "%~dp0node_modules\electron\dist\electron.exe" goto :install_error
 
