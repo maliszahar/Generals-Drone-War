@@ -24,15 +24,20 @@ if %errorlevel%==0 (
   node -v
   echo [..] Starting game server on port %PORT%...
   start "Generals Game Server" /B cmd /c "node \"%~dp0server.mjs\" > \"%LOG%\" 2>&1"
+  if exist "%~dp0LAN-Lobby\server.mjs" (
+    echo [..] Starting bots/lobby server on port %LANPORT%...
+    start "Generals LAN Lobby" /B cmd /c "node \"%~dp0LAN-Lobby\server.mjs\" > \"%~dp0lan-lobby.log\" 2>&1"
+  )
   goto :WAIT
 )
 
-echo [!] Node.js not found - using built-in PowerShell server instead.
+echo [!] Node.js not found - using built-in PowerShell server for the game only.
 echo [..] Starting PowerShell server on port %PORT%...
 start "Generals Game Server" /B cmd /c "powershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0server.ps1\" > \"%LOG%\" 2>&1"
+echo [!] NOTE: "Battle vs bots" / LAN need Node.js. Install Node.js 20+ from https://nodejs.org
 
 :WAIT
-echo [..] Waiting for server (up to 20 seconds)...
+echo [..] Waiting for game server (up to 20 seconds)...
 set READY=0
 for /L %%i in (1,1,20) do (
   netstat -ano 2>nul | findstr /r /c:":%PORT% .*LISTENING" >nul
@@ -52,6 +57,7 @@ set "GF=%GF:\=/%"
 start "" "file:///%GF%"
 echo.
 echo Opened fallback: app/index.html
+echo (Battle vs bots needs the lobby server - install Node.js for it)
 goto :DONE
 
 :OPEN
@@ -59,7 +65,7 @@ echo [OK] Server is running. Opening game...
 start "" "http://127.0.0.1:%PORT%/"
 :DONE
 echo.
-echo Do not close this window while playing (it keeps the server alive).
+echo Do not close this window while playing (it keeps the servers alive).
 echo.
 pause >nul
 exit /b 0
