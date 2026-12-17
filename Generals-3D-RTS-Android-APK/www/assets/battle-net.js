@@ -44,6 +44,7 @@ function encodeUnit(u) {
     rtg: u.repairTarget && Number.isSafeInteger(u.repairTarget.id) ? u.repairTarget.id : 0,
   };
   if (numberOrNull(u.t64Level) !== null) record.lv = u.t64Level;
+  else if (numberOrNull(u.t80Level) !== null) record.lv = u.t80Level;
   return record;
 }
 
@@ -68,7 +69,7 @@ const encodeResearch = r => r ? {
 
 // Compact replication view sent by the host at ~10 Hz. Only living entities are
 // included; guests remove local copies that disappear from the view.
-export function createReplicationView({ units, buildings, state, seq, mapSize, teamTech = {}, teamResearch = {} }) {
+export function createReplicationView({ units, buildings, state, seq, mapSize, teamTech = {}, teamResearch = {}, teamBankLevel = {}, teamBankResearch = {} }) {
   if (!units || !buildings || !state || !Array.isArray(units.units) || !Array.isArray(buildings.buildings)) throw new TypeError('Local battle is not ready');
   const view = {
     v: NET_BATTLE_VIEW_VERSION,
@@ -80,6 +81,8 @@ export function createReplicationView({ units, buildings, state, seq, mapSize, t
     lc: [round(buildings.loanCooldown?.player ?? 0, 1), round(buildings.loanCooldown?.enemy ?? 0, 1)],
     tech: [Number.isInteger(teamTech.player) ? teamTech.player : 0, Number.isInteger(teamTech.enemy) ? teamTech.enemy : 0],
     res: [encodeResearch(teamResearch.player), encodeResearch(teamResearch.enemy)],
+    bl: [Number.isInteger(teamBankLevel.player) ? teamBankLevel.player : 0, Number.isInteger(teamBankLevel.enemy) ? teamBankLevel.enemy : 0],
+    br: [encodeResearch(teamBankResearch.player), encodeResearch(teamBankResearch.enemy)],
     u: units.units.filter(u => u.alive).map(encodeUnit),
     b: buildings.buildings.filter(b => b.alive).map(encodeBuilding),
   };
@@ -95,7 +98,8 @@ export function validateReplicationView(view) {
   if (!Array.isArray(view.lc) || view.lc.length !== 2 || !view.lc.every(Number.isFinite)) return false;
   if (!Array.isArray(view.tech) || view.tech.length !== 2) return false;
   if (!Array.isArray(view.res) || view.res.length !== 2) return false;
-  if (!Number.isFinite(view.t) || (view.p !== undefined && view.p !== 0 && view.p !== 1)) return false;
+  if (view.bl !== undefined && (!Array.isArray(view.bl) || view.bl.length !== 2 || !view.bl.every(n => Number.isInteger(n) && n >= 0 && n <= 5))) return false;
+  if (view.br !== undefined && (!Array.isArray(view.br) || view.br.length !== 2)) return false;  if (!Number.isFinite(view.t) || (view.p !== undefined && view.p !== 0 && view.p !== 1)) return false;
   for (const unit of view.u) {
     if (!unit || typeof unit !== 'object' || !Number.isSafeInteger(unit.i) || unit.i < 1) return false;
     if (unit.s !== 0 && unit.s !== 1) return false;
@@ -211,6 +215,12 @@ export function createGuestReplica({
       return { factory, factoryId: entry.f ?? null, level: entry.l, remaining: entry.r, cost: entry.c };
     };
     const otherSide = 1 - guestSide;
+    const bankResearch = side => {
+      const entry = view.br ? view.br[side] : null;
+      if (!entry) return null;
+      const factory = Number.isSafeInteger(entry.f) ? buildings.get(entry.f) || null : null;
+      return { factory, factoryId: entry.f ?? null, level: entry.l, remaining: entry.r, cost: entry.c };
+    };
     setMeta({
       time: view.t,
       paused: view.p === 1,
@@ -218,6 +228,8 @@ export function createGuestReplica({
       loanCooldown: { player: view.lc[guestSide], enemy: view.lc[otherSide] },
       tech: { player: view.tech[guestSide] ?? 0, enemy: view.tech[otherSide] ?? 0 },
       research: { player: research(guestSide), enemy: research(otherSide) },
+      bankLevel: { player: view.bl ? (view.bl[guestSide] ?? 0) : 0, enemy: view.bl ? (view.bl[otherSide] ?? 0) : 0 },
+      bankResearch: { player: bankResearch(guestSide), enemy: bankResearch(otherSide) },
     }, { units, buildings });
     return true;
   }
@@ -232,6 +244,7 @@ function encodeCheckpointUnit(u) {
     x: round(u.x), z: round(u.z), heading: round(u.heading, 4),
     hp: numberOrNull(u.hp), maxHp: numberOrNull(u.maxHp),
     level: Number.isInteger(u.t64Level) ? u.t64Level : null,
+    t80Level: Number.isInteger(u.t80Level) ? u.t80Level : null,
     fireCooldown: round(u.fireCooldown ?? 0, 3),
     eraCharges: u.eraCharges ?? 0, maxEraCharges: u.maxEraCharges ?? 0,
     eraRechargeTimer: round(u.eraRechargeTimer ?? 0, 3),
@@ -277,7 +290,7 @@ function encodeCheckpointBuilding(b) {
 
 // Full host-only checkpoint (never sent to guests; uploaded to the trusted LAN
 // server and returned to the host after reconnect).
-export function createCheckpoint({ units, buildings, state, mapSize, teamTech = {}, teamResearch = {}, extra = {} }) {
+export function createCheckpoint({ units, buildings, state, mapSize, teamTech = {}, teamResearch = {}, teamBankLevel = {}, teamBankResearch = {}, extra = {} }) {
   if (!units || !buildings || !state || !Array.isArray(units.units) || !Array.isArray(buildings.buildings)) throw new TypeError('Local battle is not ready');
   return {
     v: NET_CHECKPOINT_VERSION,
@@ -287,6 +300,8 @@ export function createCheckpoint({ units, buildings, state, mapSize, teamTech = 
     loanCooldown: { player: round(buildings.loanCooldown?.player ?? 0, 2), enemy: round(buildings.loanCooldown?.enemy ?? 0, 2) },
     tech: { player: teamTech.player ?? 0, enemy: teamTech.enemy ?? 0 },
     research: { player: encodeResearch(teamResearch.player), enemy: encodeResearch(teamResearch.enemy) },
+    bankLevel: { player: Number.isInteger(teamBankLevel.player) ? teamBankLevel.player : 0, enemy: Number.isInteger(teamBankLevel.enemy) ? teamBankLevel.enemy : 0 },
+    bankResearch: { player: encodeResearch(teamBankResearch.player), enemy: encodeResearch(teamBankResearch.enemy) },
     nextUnitId: units.nextId, nextBuildingId: buildings.nextId,
     stats: { playerLost: units.stats?.playerLost ?? 0, enemyDestroyed: units.stats?.enemyDestroyed ?? 0 },
     units: units.units.filter(u => u.alive).map(encodeCheckpointUnit),
@@ -302,12 +317,17 @@ export function validateCheckpoint(ck) {
   if (ck.units.length > 1024 || ck.buildings.length > 512) return false;
   if (!ck.economy || !ck.loanCooldown || !Number.isFinite(ck.economy.player) || !Number.isFinite(ck.economy.enemy)) return false;
   if (!Number.isFinite(ck.time)) return false;
+  if (ck.bankLevel !== undefined) {
+    if (!ck.bankLevel || !['player', 'enemy'].every(t => Number.isInteger(ck.bankLevel[t]) && ck.bankLevel[t] >= 0 && ck.bankLevel[t] <= 5)) return false;
+  }
+  if (ck.bankResearch !== undefined && (!ck.bankResearch || typeof ck.bankResearch !== 'object' || Array.isArray(ck.bankResearch))) return false;
   for (const u of ck.units) {
     if (!u || !Number.isSafeInteger(u.id) || u.id < 1) return false;
     if (u.team !== 'player' && u.team !== 'enemy') return false;
     if (!UNIT_KINDS.has(u.kind)) return false;
     if (![u.x, u.z, u.heading, u.hp, u.maxHp].every(Number.isFinite)) return false;
-    if (u.level !== null && (!Number.isInteger(u.level) || u.level < 0 || u.level > 5)) return false;
+    if (u.level !== null && u.level !== undefined && (!Number.isInteger(u.level) || u.level < 0 || u.level > 5)) return false;
+    if (u.t80Level !== null && u.t80Level !== undefined && (!Number.isInteger(u.t80Level) || u.t80Level < 0 || u.t80Level > 3)) return false;
     if (!Array.isArray(u.path)) return false;
     if (u.target !== null && u.target !== undefined && !/^(unit|building):[1-9][0-9]{0,14}$/.test(u.target)) return false;
   }

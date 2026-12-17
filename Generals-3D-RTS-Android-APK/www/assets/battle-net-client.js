@@ -6,7 +6,7 @@
 import {
   createReplicationView, validateReplicationView, createGuestReplica,
   createCheckpoint, validateCheckpoint, chunkUnits, NET_COMMAND_ERRORS,
-} from './battle-net.js?rev=1';
+} from './battle-net.js?rev=2';
 
 const RESUME_KEY = 'generals-lobby-resume-v1';
 
@@ -324,6 +324,8 @@ function startNetworkSession() {
     it.economy.player = 0; it.economy.enemy = 0;
     it.loanCooldown.player = 0; it.loanCooldown.enemy = 0;
     it.t64TechLevel = 0; it.t64Research = null; it._netEnemyTech = 0; it._netEnemyResearch = null;
+    if (it.bankLevel) { it.bankLevel.player = 0; it.bankLevel.enemy = 0; }
+    if (it.bankResearch) { it.bankResearch.player = null; it.bankResearch.enemy = null; }
     it.nextId = 1; we.nextId = 1;
     Q.matchTime = 0; Q.ended = false; Q.paused = false;
     Q.guardZone = null; Q.attackMoveMode = false;
@@ -410,6 +412,8 @@ function hostSnapshotSource() {
     units: we, buildings: it, state: Q, mapSize: ctx.mapSize,
     teamTech: { player: getTech(it, 'player'), enemy: getTech(it, 'enemy') },
     teamResearch: { player: getResearch(it, 'player'), enemy: getResearch(it, 'enemy') },
+    teamBankLevel: { player: (it.bankLevel && it.bankLevel.player) || 0, enemy: (it.bankLevel && it.bankLevel.enemy) || 0 },
+    teamBankResearch: { player: (it.bankResearch && it.bankResearch.player) || null, enemy: (it.bankResearch && it.bankResearch.enemy) || null },
   };
 }
 
@@ -513,6 +517,8 @@ function setupGuestReplica() {
       it._netEnemyTech = meta.tech.enemy;
       it.t64Research = meta.research.player;
       it._netEnemyResearch = meta.research.enemy;
+      if (it.bankLevel) { it.bankLevel.player = meta.bankLevel?.player ?? 0; it.bankLevel.enemy = meta.bankLevel?.enemy ?? 0; }
+      if (it.bankResearch) { it.bankResearch.player = meta.bankResearch?.player || null; it.bankResearch.enemy = meta.bankResearch?.enemy || null; }
       state.hostPaused = !!meta.paused;
       Q.paused = !!meta.paused;
     },
@@ -526,6 +532,13 @@ function applyGuestUnit(entity, d, initial) {
   entity.maxEraCharges = Math.max(entity.maxEraCharges || 0, d.maxEraCharges || 0);
   entity.t64AmmoMode = d.t64AmmoMode;
   entity.rpgAmmoMode = d.rpgAmmoMode;
+  const unitsManager = state.ctx ? state.ctx.getUnits() : null;
+  if (unitsManager) {
+    try {
+      if (d.kind === 't80bv' && Number.isInteger(d.level) && (entity.t80Level ?? 0) !== d.level) unitsManager.applyT80Level(entity, d.level);
+      else if ((d.kind === 't64bv' || d.kind === 'bulat') && Number.isInteger(d.level) && (entity.t64Level ?? 0) !== d.level) unitsManager.applyT64Level(entity, d.level);
+    } catch { /* ignore visual rebuild failure */ }
+  }
   entity.smokeCooldown = d.smokeCooldown;
   entity.overdriveTimer = d.overdriveTimer;
   entity.breakthroughTimer = d.breakthroughTimer;
@@ -758,6 +771,18 @@ function installGuestWrappers() {
     if (!factory) return false;
     return sendGuestCommand({ type: 'research', factory: factory.id });
   };
+  it.startBankUpgrade = function (team = 'player', bankArg = null) {
+    if (team !== 'player') return false;
+    const bank = bankArg || it.getSelectedBuildings()[0];
+    if (!bank || bank.type !== 'bank' || bank.team !== 'player' || !bank.alive || bank.isUnderConstruction) return false;
+    if (it.bankResearch && it.bankResearch.player) return false;
+    return sendGuestCommand({ type: 'bank_upgrade', building: bank.id });
+  };
+  we.applyT64Level = function (unit, level) {
+    if (!unit || !unit.alive || unit.team !== 'player') return null;
+    if (!sendGuestCommand({ type: 'upgrade_unit', unit: unit.id })) return null;
+    return unit;
+  };
   it.requestBankLoan = function () {
     const selected = it.getSelectedBuildings();
     if (selected.length !== 1) return false;
@@ -802,6 +827,16 @@ function installGuestWrappers() {
     const units = we.getSelectedPlayerUnits().filter(u => u.kind === 'rpg7');
     if (!units.length) return;
     sendUnitChunks('ability', units, { kind: 'rpg-ammo', mode: units[0].rpgAmmoMode === 'heat' ? 'thermobaric' : 'heat' });
+  };
+  callbacks.onBankUpgrade = () => {
+    const selected = it.getSelectedBuildings();
+    if (selected.length !== 1) return;
+    it.startBankUpgrade('player', selected[0]);
+  };
+  callbacks.onUnitUpgrade = () => {
+    const units = we.getSelectedPlayerUnits();
+    if (units.length !== 1 || units[0].team !== 'player') return;
+    sendGuestCommand({ type: 'upgrade_unit', unit: units[0].id });
   };
   callbacks.onT80Breakthrough = () => {
     const units = we.getSelectedPlayerUnits().filter(u => u.isT80 && u.breakthroughCooldown <= 0);
@@ -990,6 +1025,34 @@ function applyHostCommand(msg) {
       it.economy[team] += 3000;
       it.loanCooldown[team] = 300;
       if (building.loanMarker) building.loanMarker.sprite.visible = building.team !== 'player' || it.loanCooldown.player <= 0;
+      return result(true, 'ACCEPTED');
+    }
+    case 'bank_upgrade': {
+      const { building, error } = resolveHostBuilding(it, c.building, team);
+      if (error) return result(false, error);
+      if (building.type !== 'bank' || building.isUnderConstruction) return result(false, 'BAD_TARGET');
+      if (it.bankResearch && it.bankResearch[team]) return result(false, 'NOT_AVAILABLE');
+      const level = (it.bankLevel && it.bankLevel[team]) || 0;
+      const bankLevels = ctx.constants().BANK_LEVELS;
+      if (level >= 5 || !bankLevels || !bankLevels[level + 1]) return result(false, 'NOT_AVAILABLE');
+      const spec = bankLevels[level + 1];
+      if (it.economy[team] < spec.cost) return result(false, 'NOT_ENOUGH_RESOURCES');
+      it.economy[team] -= spec.cost;
+      if (!it.bankLevel) it.bankLevel = { player: 0, enemy: 0 };
+      if (!it.bankResearch) it.bankResearch = { player: null, enemy: null };
+      it.bankResearch[team] = { factory: building, level: level + 1, remaining: spec.time, cost: spec.cost };
+      return result(true, 'ACCEPTED');
+    }
+    case 'upgrade_unit': {
+      const { units, error } = resolveHostUnits(we, [c.unit], team);
+      if (error) return result(false, error);
+      const unit = units[0];
+      const spec = typeof we.getUnitUpgrade === 'function' ? we.getUnitUpgrade(unit) : null;
+      if (!spec) return result(false, 'NOT_AVAILABLE');
+      if (it.economy[team] < spec.cost) return result(false, 'NOT_ENOUGH_RESOURCES');
+      it.economy[team] -= spec.cost;
+      if (spec.type === 't80') we.applyT80Level(unit, spec.nextLevel);
+      else we.applyT64Level(unit, spec.nextLevel);
       return result(true, 'ACCEPTED');
     }
     case 'rally': {
@@ -1344,6 +1407,8 @@ function restoreCheckpoint(ck) {
   it.loanCooldown.enemy = ck.loanCooldown.enemy;
   it.t64TechLevel = ck.tech.player || 0;
   it.t64Research = null;
+  if (it.bankLevel) { it.bankLevel.player = (ck.bankLevel && ck.bankLevel.player) || 0; it.bankLevel.enemy = (ck.bankLevel && ck.bankLevel.enemy) || 0; }
+  if (it.bankResearch) { it.bankResearch.player = null; it.bankResearch.enemy = null; }
   it._netEnemyTech = ck.tech.enemy || 0;
   it._netEnemyResearch = null;
   it.nextId = 1; we.nextId = 1;
@@ -1384,7 +1449,7 @@ function restoreCheckpoint(ck) {
     let unit;
     try {
       if (rec.kind === 'crane') unit = we.spawnCrane(rec.team, rec.x, rec.z, rec.heading);
-      else if (rec.kind === 't80bv') unit = we.spawnT80BV(rec.team, rec.x, rec.z, rec.heading);
+      else if (rec.kind === 't80bv') { unit = we.spawnT80BV(rec.team, rec.x, rec.z, rec.heading); if (Number.isInteger(rec.t80Level) && rec.t80Level > 0) we.applyT80Level(unit, rec.t80Level); }
       else if (rec.kind === 'bulat') unit = rec.level != null
         ? we.spawnT64Level(rec.team, rec.x, rec.z, rec.heading, rec.level)
         : we.spawnBulat(rec.team, rec.x, rec.z, rec.heading);
@@ -1446,6 +1511,10 @@ function restoreCheckpoint(ck) {
   };
   it.t64Research = researchFromRecord(ck.research?.player);
   it._netEnemyResearch = researchFromRecord(ck.research?.enemy);
+  if (it.bankResearch) {
+    it.bankResearch.player = researchFromRecord(ck.bankResearch?.player);
+    it.bankResearch.enemy = researchFromRecord(ck.bankResearch?.enemy);
+  }
   we.stats.playerLost = ck.stats?.playerLost ?? 0;
   we.stats.enemyDestroyed = ck.stats?.enemyDestroyed ?? 0;
   Q.matchTime = ck.time || 0;

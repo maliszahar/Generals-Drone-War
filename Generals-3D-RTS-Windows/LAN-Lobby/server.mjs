@@ -619,6 +619,8 @@ code{background:#172420;padding:1px 5px;border-radius:4px}li{margin:4px 0}a{colo
                 && isFiniteCoord(c.x) && isFiniteCoord(c.z) && isFiniteCoord(c.yaw)
                 && (c.cranes === undefined || (Array.isArray(c.cranes) && c.cranes.length <= 8 && c.cranes.every(id => Number.isSafeInteger(id) && id >= 1)));
               case 'sell': case 'loan': return Number.isSafeInteger(c.building) && c.building >= 1;
+              case 'bank_upgrade': return Number.isSafeInteger(c.building) && c.building >= 1;
+              case 'upgrade_unit': return Number.isSafeInteger(c.unit) && c.unit >= 1;
               case 'rally': return Number.isSafeInteger(c.building) && c.building >= 1 && isFiniteCoord(c.x) && isFiniteCoord(c.z);
               case 'assign_build': case 'assign_repair': return Array.isArray(c.cranes) && c.cranes.length >= 1 && c.cranes.length <= 8
                 && c.cranes.every(id => Number.isSafeInteger(id) && id >= 1) && Number.isSafeInteger(c.building) && c.building >= 1;

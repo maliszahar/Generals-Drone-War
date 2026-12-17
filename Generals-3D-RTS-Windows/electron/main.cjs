@@ -31,7 +31,9 @@ function startEmbeddedServer() {
         return;
       }
       const ext = path.extname(full).toLowerCase();
-      res.writeHead(200, { 'Content-Type': mime[ext] || 'application/octet-stream' });
+      // No extra caching: every load fetches fresh assets (the bundle is also
+      // versioned with ?rev= query strings) so a new build never serves stale files.
+      res.writeHead(200, { 'Content-Type': mime[ext] || 'application/octet-stream', 'Cache-Control': 'no-store' });
       fs.createReadStream(full).pipe(res);
     });
     server.listen(0, '127.0.0.1', () => resolve(server.address().port));

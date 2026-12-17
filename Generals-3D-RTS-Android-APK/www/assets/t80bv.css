@@ -39,3 +39,10 @@ body.hide-all-hud .top-right-bar:not(.hidden) { display: flex !important; }
 .tactical-banner { position:fixed; top:50px; left:10px; z-index:38; display:flex; gap:8px; align-items:center; max-width:calc(100vw - 20px); padding:7px 9px; border:1px solid #84b87f; border-radius:5px; background:#101b1cf5; color:#effbe9; font-size:12px; }
 .tactical-banner button { border:1px solid #a4c996; border-radius:4px; background:#324b36; color:white; padding:6px; cursor:pointer; }
 .tactical-banner button:disabled { opacity:.4; }
+
+/* Bank upgrade button (selected own bank) and floating unit upgrade button. */
+#btn-bank-upgrade { width:100%; background:linear-gradient(135deg,#1f6b3d9c,#134327c7); border-color:#7fe0a1a6; color:#eafff1; }
+#btn-bank-upgrade:hover:not(:disabled) { background:linear-gradient(135deg,#2b8b51c4,#185a34e0); border-color:#c7ffd9; }
+.unit-upgrade-btn { position:fixed; left:0; top:0; transform:translate(-50%,-100%); z-index:36; white-space:nowrap; padding:8px 12px; font-size:12px; font-weight:800; border-color:#ffd700; background:linear-gradient(135deg,#c49212c7,#805c08e0); color:#fff9d8; box-shadow:0 6px 18px #00000080; }
+.unit-upgrade-btn:hover:not(:disabled) { background:linear-gradient(135deg,#e6ae22,#9c720c); color:#111; border-color:#fff2b3; }
+.unit-upgrade-btn:disabled { opacity:.55; cursor:not-allowed; }

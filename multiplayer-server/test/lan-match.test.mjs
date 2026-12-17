@@ -56,7 +56,7 @@ const SAMPLE_VIEW = {
   u: [{ i: 1, s: 0, k: 't64bv', x: 1, z: 2, h: 0.5, hp: 500, mh: 620, fc: 0, era: 3, mera: 3, aa: 'bps', rpg: 'heat', smk: 0, ovr: 0, bt: 0, bc: 0, am: 0, ft: 0, dep: 0, inc: 0, tgt: null, btg: 0, rtg: 0 }],
   b: [{ i: 1, s: 0, ty: 'command_center', x: 0, z: -100, r: 1, hp: 2400, mh: 2400, uc: 0, cp: 1, q: [], bp: 0, qn: 0, rp: { x: 1, z: 1 } }],
 };
-const SAMPLE_CHECKPOINT = { v: 1, mapSize: 598, time: 12, economy: { player: 2500, enemy: 2400 }, loanCooldown: { player: 0, enemy: 0 }, tech: { player: 0, enemy: 0 }, research: { player: null, enemy: null }, nextUnitId: 2, nextBuildingId: 2, stats: { playerLost: 0, enemyDestroyed: 0 }, units: [], buildings: [], extra: {} };
+const SAMPLE_CHECKPOINT = { v: 1, mapSize: 598, time: 12, economy: { player: 2500, enemy: 2400 }, loanCooldown: { player: 0, enemy: 0 }, tech: { player: 0, enemy: 0 }, research: { player: null, enemy: null }, bankLevel: { player: 0, enemy: 0 }, bankResearch: { player: null, enemy: null }, nextUnitId: 2, nextBuildingId: 2, stats: { playerLost: 0, enemyDestroyed: 0 }, units: [], buildings: [], extra: {} };
 
 test('host starts a match, server binds sides, relays views and commands, and reports results', async () => {
   const app = createLobbyServer();

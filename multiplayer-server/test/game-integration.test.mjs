@@ -11,7 +11,7 @@ const androidBundle = await readFile(new URL('../../Generals-3D-RTS-Android-APK/
 const androidClient = await readFile(new URL('../../Generals-3D-RTS-Android-APK/www/assets/battle-net-client.js', import.meta.url), 'utf8');
 
 test('compiled game imports and wires the LAN battle client without HTML changes', () => {
-  assert.ok(bundle.includes('from "./battle-net-client.js?rev=1"'));
+  assert.ok(bundle.includes('from "./battle-net-client.js?rev=2"'));
   assert.ok(bundle.includes('installBattleNetwork({getUnits:()=>we'));
   assert.ok(bundle.includes('battleNet.isGuest()'));
   assert.ok(bundle.includes('battleNet.hostEnded(0)'));

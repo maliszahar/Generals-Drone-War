@@ -8,9 +8,9 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <title>GENERALS 3D RTS — Степовий Рубіж</title>
-    <script type="module" crossorigin src="./assets/index-GQjWxLJN.js?rev=20270107"></script>
+    <script type="module" crossorigin src="./assets/index-GQjWxLJN.js?rev=20271216"></script>
     <link rel="stylesheet" crossorigin href="./assets/index-BRGof151.css">
-    <link rel="stylesheet" href="./assets/t80bv.css?rev=20261218">
+    <link rel="stylesheet" href="./assets/t80bv.css?rev=20271216">
     <link rel="stylesheet" href="./assets/start-menu.css?rev=20270105">
   <script defer src="./assets/start-menu.js?rev=20271215"></script>
 </head>
@@ -86,6 +86,7 @@
           <button class="cmd-btn cmd-inspect" id="btn-inspect" disabled>🎥 360° [F]</button>
         </div>
         <button class="cmd-btn hidden" id="btn-bank-loan" style="display:none" title="Отримати $3000; наступний кредит через 5 хвилин ігрового часу. Повертати кошти не потрібно.">Взяти кредит +$3000</button>
+        <button class="cmd-btn hidden" id="btn-bank-upgrade" style="display:none" title="Покращення банку: 5 рівнів (5:00 ігрового часу між рівнями). Дохід зростає: +$2 → +$4 → +$7 → +$11 → +$16 → +$22 за секунду.">🏦 Покращити банк (+$4/с) · $5 000 · 5:00</button>
         <!-- Idea 5 (RPG-7): Warhead Switcher (only visible when RPG-7 Grenadier is selected!) -->
         <button class="cmd-btn rpg-ammo-btn hidden" id="btn-rpg-ammo" style="display:none" title="Перемкнути тип боєприпасу РПГ-7">
           💥 Боєприпас: ПГ-7В (Бронебійний) → ТБГ-7В
@@ -259,6 +260,9 @@
         <button class="restart-big-btn" id="btn-endgame-restart">↻ Грати знову</button>
       </div>
     </div>
+
+    <!-- Floating per-unit upgrade button (positioned above the selected own unit) -->
+    <button class="cmd-btn unit-upgrade-btn hidden" id="btn-unit-upgrade" style="display:none" title="Покращити вибраний танк на наступний рівень">⬆ Покращити</button>
 
     <!-- Loading Overlay -->
     <div class="loading-overlay" id="loading-overlay">
