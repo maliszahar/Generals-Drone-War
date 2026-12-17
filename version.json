@@ -1,8 +1,34 @@
 {
-  "version": "1.1.2",
+  "version": "1.1.3",
   "channel": "beta",
   "date": "2026-12-17",
-  "notes": "Додано .bat «Створити ярлик на робочий стіл» з іконкою (icon.ico) і скрипт авторелізу release.cjs",
+  "notes": "Додано: розгортуваний список «Що нового» в розділі оновлень.",
+  "changelog": [
+    {
+      "version": "1.1.3",
+      "date": "2026-12-17",
+      "type": "feature",
+      "notes": "Додано: розгортуваний список «Що нового» в розділі оновлень."
+    },
+    {
+      "version": "1.1.2",
+      "date": "2026-12-17",
+      "type": "feature",
+      "notes": "Додано: ярлик на робочий стіл з іконкою; автоматичне створення релізів."
+    },
+    {
+      "version": "1.1.1",
+      "date": "2026-12-17",
+      "type": "fix",
+      "notes": "Виправлено помилку."
+    },
+    {
+      "version": "1.1.0",
+      "date": "2026-12-17",
+      "type": "feature",
+      "notes": "Додано: система оновлень у грі — кнопка «Оновити», авто-перевірка при запуску, самооновлення Windows."
+    }
+  ],
   "windows": "https://raw.githubusercontent.com/maliszahar/Generals-Drone-War/arena/d263f0c9-generals-drone-war/Generals-3D-RTS-Windows.zip",
   "android": "https://raw.githubusercontent.com/maliszahar/Generals-Drone-War/arena/d263f0c9-generals-drone-war/Generals-3D-RTS-Android-APK.zip",
   "download": "https://raw.githubusercontent.com/maliszahar/Generals-Drone-War/arena/d263f0c9-generals-drone-war/download.html"
