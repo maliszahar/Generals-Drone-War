@@ -2,6 +2,9 @@
 setlocal EnableExtensions
 title Generals 3D RTS - Desktop
 cd /d "%~dp0"
+chcp 65001 >nul 2>&1
+rem Never skip the runtime download (a stray env var would break install.js).
+set ELECTRON_SKIP_BINARY_DOWNLOAD=
 echo ============================================================
 echo   Generals 3D RTS - desktop launcher
 echo ============================================================
@@ -15,7 +18,7 @@ if exist "%~dp0node_modules\electron\install.js" goto :install_electron
 
 echo Installing the desktop app. This may take several minutes.
 echo Please keep this window open.
-call npm install --include=dev --no-audit --no-fund
+call npm install --no-audit --no-fund
 if errorlevel 1 goto :install_error
 if exist "%~dp0node_modules\electron\dist\electron.exe" goto :launch
 
@@ -23,8 +26,14 @@ if exist "%~dp0node_modules\electron\dist\electron.exe" goto :launch
 echo Downloading Electron desktop runtime...
 if not exist "%~dp0node_modules\electron\install.js" goto :install_error
 node "%~dp0node_modules\electron\install.js"
-if errorlevel 1 goto :install_error
-if not exist "%~dp0node_modules\electron\dist\electron.exe" goto :install_error
+if exist "%~dp0node_modules\electron\dist\electron.exe" goto :launch
+
+echo.
+echo Standard download did not finish. Trying the resilient downloader
+echo (automatic retries, mirrors, resume)...
+node "%~dp0install-electron.cjs"
+if exist "%~dp0node_modules\electron\dist\electron.exe" goto :launch
+goto :install_error
 
 :launch
 echo Starting the desktop app...
@@ -41,6 +50,13 @@ echo ERROR: npm was not found. Reinstall Node.js and try again.
 goto :end
 :install_error
 echo ERROR: Desktop app installation failed. See the messages above.
+echo.
+echo Hints:
+echo   - Check your internet connection and run this file again
+echo     (the download resumes from where it stopped).
+echo   - If your antivirus removed files, add this folder to its
+echo     exclusions and run this file again.
+echo   - If it keeps failing, take a photo of this window and send it.
 goto :end
 :launch_error
 echo ERROR: Desktop app could not start. See the messages above.
