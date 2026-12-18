@@ -733,7 +733,18 @@ code{background:#172420;padding:1px 5px;border-radius:4px}li{margin:4px 0}a{colo
         if (msg.position !== undefined && msg.position !== null && (!Number.isInteger(msg.position) || msg.position < 1 || msg.position > POSITIONS_AVAILABLE)) { error(ws, 'BAD_POSITION', 'Виберіть місце від 1 до 3.'); return; }
         if (msg.team !== undefined && (!Number.isInteger(msg.team) || msg.team < 1 || msg.team > 6)) { error(ws, 'BAD_TEAM', 'Номер команди має бути від 1 до 6.'); return; }
         if (msg.army !== undefined && msg.army !== 'ukraine') { error(ws, 'BAD_ARMY', 'Поки доступна лише Україна.'); return; }
-        if (msg.position != null && members(room).some(p => p.id !== player.id && p.position === msg.position)) { error(ws, 'POSITION_TAKEN', 'Це місце вже зайняте. Оберіть вільне.'); publish(room); return; }
+        if (msg.position != null && members(room).some(p => p.id !== player.id && p.position === msg.position)) {
+          const occupant = members(room).find(p => p.id !== player.id && p.position === msg.position);
+          const occupantIsBot = occupant && room.bots.has(occupant.id);
+          if (msg.displaceBot && occupantIsBot) {
+            // Clicked a bot's spot: the bot steps aside to the next free place.
+            const used = new Set(members(room).filter(p => p.id !== occupant.id && p.id !== player.id).map(p => p.position).filter(v => v != null));
+            used.add(msg.position);
+            occupant.position = [1, 2, 3].find(n => !used.has(n)) ?? null;
+          } else {
+            error(ws, 'POSITION_TAKEN', 'Це місце вже зайняте. Оберіть вільне.'); publish(room); return;
+          }
+        }
         if (msg.color !== undefined && (!colors.includes(msg.color) || members(room).some(p => p.id !== player.id && p.color === msg.color))) { error(ws, 'BAD_COLOR', 'Колір недоступний або вже зайнятий.'); publish(room); return; }
         if (msg.ready !== undefined && typeof msg.ready !== 'boolean') { error(ws, 'BAD_READY', 'Невірний стан готовності.'); return; }
         if (msg.position !== undefined || msg.team !== undefined || msg.army !== undefined || msg.color !== undefined) clearReady(room);
