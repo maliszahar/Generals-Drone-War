@@ -233,7 +233,7 @@ code{background:#172420;padding:1px 5px;border-radius:4px}li{margin:4px 0}a{colo
         color: p.color, ready: p.ready, connected: !!p.ws,
       })),
       bots: [...room.bots.values()].map(b => ({ ...b })),
-      maxPlayers: 6, maxBots: 4, positionsAvailable: POSITIONS_AVAILABLE,
+      maxPlayers: 6, maxBots: Math.max(1, POSITIONS_AVAILABLE - 1), positionsAvailable: POSITIONS_AVAILABLE,
       mode: 'lan-host-authoritative', gameplayAvailable: true,
       match: publicMatch(room),
     };
@@ -342,6 +342,65 @@ code{background:#172420;padding:1px 5px;border-radius:4px}li{margin:4px 0}a{colo
   const isValidCode = code => /^[A-Z0-9]{4,8}$/.test(code);
   const newMatchId = () => randomBytes(8).toString('hex');
 
+  // Solo host + bots: one army per lobby team (host team first). Each bot gets
+  // its own base site; bots may share teams or join the host team as allies.
+  function buildBotMatch(room, humans, bots, host) {
+    const teams = [...new Set([host, ...bots].map(m => m.team))].sort((a, b) => a - b);
+    if (teams.length < 2) {
+      return { error: ['NEED_OPPONENT', 'Потрібен супротивник — призначте хоча б одного бота іншій команді (наприклад 2 або 3).'] };
+    }
+    if (teams.length > POSITIONS_AVAILABLE) {
+      return { error: ['TOO_MANY_TEAMS', `Карта «Три рубежі» має ${POSITIONS_AVAILABLE} місця — не більше ${POSITIONS_AVAILABLE} різних команд (кожен за себе).`] };
+    }
+    const totalBases = 1 + bots.length;
+    if (totalBases > POSITIONS_AVAILABLE) {
+      return { error: ['MAP_FULL', `На карті «Три рубежі» (${POSITIONS_AVAILABLE} місця) вміщується не більше ${POSITIONS_AVAILABLE - 1} ботів — у кожного бота власна база.`] };
+    }
+    const validPositions = new Set(Array.from({ length: POSITIONS_AVAILABLE }, (_, i) => i + 1));
+    const usedSites = new Set();
+    const pickAvailable = (preferred) => {
+      const candidates = Array.isArray(preferred) ? preferred : [preferred];
+      for (const n of candidates) if (validPositions.has(n) && !usedSites.has(n)) { usedSites.add(n); return n; }
+      const free = [...validPositions].find(n => !usedSites.has(n));
+      if (free) { usedSites.add(free); return free; }
+      return 1;
+    };
+    const sidesByTeam = [];
+    for (const team of teams) {
+      const members = humans.filter(p => p.team === team);
+      const teamBots = bots.filter(b => b.team === team);
+      const preferred = members.length ? members.map(p => p.position) : teamBots.map(b => b.position);
+      const botList = [];
+      let mainSite = null;
+      if (members.length > 0 || teamBots.length === 0) {
+        mainSite = pickAvailable(preferred);
+      }
+      for (const b of teamBots) {
+        const site = pickAvailable(b.position ?? null);
+        botList.push({ id: b.id, name: b.name, difficulty: b.difficulty, color: b.color, site });
+      }
+      sidesByTeam.push({
+        team,
+        site: mainSite ?? botList[0].site,
+        ai: members.length === 0,
+        difficulty: teamBots.find(b => ['easy', 'normal', 'hard'].includes(b.difficulty))?.difficulty ?? 'normal',
+        members: members.map(p => p.id),
+        bots: botList,
+      });
+    }
+    sidesByTeam.sort((a, b) => (a.team === host.team ? -1 : b.team === host.team ? 1 : a.team - b.team));
+    sidesByTeam.forEach((s, i) => { s.index = i; });
+    const participants = new Map();
+    for (const p of humans) participants.set(p.id, 0);
+    return {
+      match: {
+        id: newMatchId(), startedAt: Date.now(), sides: sidesByTeam, participants,
+        lastView: null, lastViewSeq: 0, checkpoint: null, checkpointSeq: 0,
+      },
+      side1IsAi: sidesByTeam.slice(1).every(s => s.ai),
+    };
+  }
+
   // ---------------------------------------------------------------------------
   // Match start: map lobby teams onto the two sides supported by the compiled
   // game (side 0 = host's team, side 1 = the opposing team).
@@ -349,11 +408,17 @@ code{background:#172420;padding:1px 5px;border-radius:4px}li{margin:4px 0}a{colo
   function buildMatch(room) {
     const humans = [...room.players.values()];
     const online = humans.filter(p => p.ws);
-    if (humans.length < 2) return { error: ['NEED_PLAYERS', 'Потрібно щонайменше два гравці в кімнаті.'] };
+    const allBots = [...room.bots.values()];
+    if (humans.length < 2 && allBots.length === 0) return { error: ['NEED_PLAYERS', 'Потрібно щонайменше два гравці в кімнаті.'] };
     if (online.length !== humans.length) return { error: ['PLAYER_OFFLINE', 'Дочекайтеся повернення всіх гравців.'] };
     if (!humans.every(p => p.ready)) return { error: ['NEED_READY', 'Усі гравці мають підтвердити готовність.'] };
     const host = room.players.get(room.host);
     const bots = [...room.bots.values()];
+    // Solo host + bots: flexible teams — free-for-all, bot groups, or an ally on
+    // the host's side. One army per team; guests keep the strict two-side rules.
+    if (humans.length === 1 && bots.length >= 1) {
+      return buildBotMatch(room, humans, bots, host);
+    }
     const teams = [...new Set([...humans, ...bots].map(m => m.team))];
     if (teams.length > 2) {
       return { error: ['TOO_MANY_TEAMS', 'Поточна карта підтримує рівно дві команди (дві сторони). Призначте гравцям і ботам лише два номери команд.'] };
@@ -571,7 +636,7 @@ code{background:#172420;padding:1px 5px;border-radius:4px}li{margin:4px 0}a{colo
             return;
           }
           if (msg.type === 'match_end') {
-            if (msg.winnerSide !== 0 && msg.winnerSide !== 1) { error(ws, 'BAD_RESULT', 'Невідомий результат.'); return; }
+            if (!Number.isSafeInteger(msg.winnerSide) || msg.winnerSide < 0 || msg.winnerSide >= (match.sides ? match.sides.length : 2)) { error(ws, 'BAD_RESULT', 'Невідомий результат.'); return; }
             const stats = msg.stats && typeof msg.stats === 'object' ? {
               playerLost: Number.isFinite(msg.stats.playerLost) ? msg.stats.playerLost : 0,
               enemyDestroyed: Number.isFinite(msg.stats.enemyDestroyed) ? msg.stats.enemyDestroyed : 0,
@@ -647,7 +712,18 @@ code{background:#172420;padding:1px 5px;border-radius:4px}li{margin:4px 0}a{colo
         if (msg.position !== undefined && msg.position !== null && (!Number.isInteger(msg.position) || msg.position < 1 || msg.position > POSITIONS_AVAILABLE)) { error(ws, 'BAD_POSITION', 'Виберіть місце від 1 до 3.'); return; }
         if (msg.team !== undefined && (!Number.isInteger(msg.team) || msg.team < 1 || msg.team > 6)) { error(ws, 'BAD_TEAM', 'Номер команди має бути від 1 до 6.'); return; }
         if (msg.army !== undefined && msg.army !== 'ukraine') { error(ws, 'BAD_ARMY', 'Поки доступна лише Україна.'); return; }
-        if (msg.position != null && members(room).some(p => p.id !== player.id && p.position === msg.position)) { error(ws, 'POSITION_TAKEN', 'Це місце вже зайняте. Оберіть вільне.'); publish(room); return; }
+        if (msg.position != null && members(room).some(p => p.id !== player.id && p.position === msg.position)) {
+          const occupant = members(room).find(p => p.id !== player.id && p.position === msg.position);
+          const occupantIsBot = occupant && room.bots.has(occupant.id);
+          if (msg.displaceBot && occupantIsBot) {
+            // Clicked a bot's spot: the bot steps aside to the next free place.
+            const used = new Set(members(room).filter(p => p.id !== occupant.id && p.id !== player.id).map(p => p.position).filter(v => v != null));
+            used.add(msg.position);
+            occupant.position = [1, 2, 3].find(n => !used.has(n)) ?? null;
+          } else {
+            error(ws, 'POSITION_TAKEN', 'Це місце вже зайняте. Оберіть вільне.'); publish(room); return;
+          }
+        }
         if (msg.color !== undefined && (!colors.includes(msg.color) || members(room).some(p => p.id !== player.id && p.color === msg.color))) { error(ws, 'BAD_COLOR', 'Колір недоступний або вже зайнятий.'); publish(room); return; }
         if (msg.ready !== undefined && typeof msg.ready !== 'boolean') { error(ws, 'BAD_READY', 'Невірний стан готовності.'); return; }
         if (msg.position !== undefined || msg.team !== undefined || msg.army !== undefined || msg.color !== undefined) clearReady(room);
@@ -665,7 +741,7 @@ code{background:#172420;padding:1px 5px;border-radius:4px}li{margin:4px 0}a{colo
         if (room.match) { error(ws, 'MATCH_IN_PROGRESS', 'Матч уже триває.'); return; }
         if (room.host !== ws.playerId) { error(ws, 'NOT_HOST', 'Керувати ботами може лише власник.'); return; }
         if (msg.type === 'bot_add') {
-          if (room.bots.size >= 4) { error(ws, 'BOT_LIMIT', 'Максимум чотири боти.'); return; }
+          if (room.bots.size >= Math.max(1, POSITIONS_AVAILABLE - 1)) { error(ws, 'BOT_LIMIT', 'На карті «Три рубежі» (3 місця) — максимум 2 боти.'); return; }
           if (members(room).length >= 6) { error(ws, 'FULL', 'У кімнаті немає вільних місць.'); return; }
           const id = randomBytes(8).toString('hex');
           const used = new Set(members(room).map(p => p.position));

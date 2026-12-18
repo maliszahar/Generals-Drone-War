@@ -421,7 +421,7 @@ function startNetworkSession() {
     }
     refreshSessionBanner();
   }
-  Q.paused = false;
+  if (!window.__steppePreviewMode) Q.paused = false;
 }
 
 function applyAiDifficulty() {
