@@ -52,6 +52,7 @@
       <div class="left-menu-dropdown hidden" id="left-menu-dropdown" style="display:none">
         <button class="menu-item-btn" id="btn-pause">⏸ Пауза</button>
         <button class="menu-item-btn" id="btn-restart">↻ Рестарт</button>
+        <button class="menu-item-btn" id="btn-exit-menu">🏠 Вийти у головне меню</button>
         <button class="menu-item-btn" id="btn-hide-all-ui">👁 Сховати все меню</button>
         <button class="menu-item-btn" id="btn-quit-game">✕ Вийти з гри</button>
       </div>
@@ -99,6 +100,19 @@
           <button class="cmd-btn cmd-inspect" id="btn-inspect" disabled>🎥 360° [F]</button>
         </div>
         <button class="cmd-btn hidden" id="btn-bank-loan" style="display:none" title="Отримати $3000; наступний кредит через 5 хвилин ігрового часу. Повертати кошти не потрібно.">Взяти кредит +$3000</button>
+        <div id="ally-aid-panel" style="display:none;margin-top:6px;padding:8px;border-top:1px solid rgba(255,255,255,.18)">
+          <div style="font-weight:700;margin-bottom:4px">🤝 Допомога союзнику</div>
+          <label style="display:flex;gap:6px;align-items:center;font-size:12px;margin-bottom:4px">Союзник
+            <select id="ally-aid-target" style="flex:1;min-width:0"><option value="">— немає союзників —</option></select>
+          </label>
+          <div id="ally-aid-list" style="font-size:11px;opacity:.85;margin-bottom:5px">Союзників немає</div>
+          <div style="display:flex;gap:5px;flex-wrap:wrap">
+            <button type="button" class="cmd-btn" data-aid-amount="5000">$5 тис.</button>
+            <button type="button" class="cmd-btn" data-aid-amount="10000">$10 тис.</button>
+            <button type="button" class="cmd-btn" data-aid-amount="50000">$50 тис.</button>
+          </div>
+          <div id="ally-aid-total" style="font-size:11px;margin-top:5px;opacity:.9">Разом надано допомоги: 0 $</div>
+        </div>
         <button class="cmd-btn hidden" id="btn-bank-upgrade" style="display:none" title="Покращення банку: 5 рівнів (5:00 ігрового часу між рівнями). Дохід зростає: +$2 → +$4 → +$7 → +$11 → +$16 → +$22 за секунду.">🏦 Покращити банк (+$4/с) · $5 000 · 5:00</button>
         <!-- Idea 5 (RPG-7): Warhead Switcher (only visible when RPG-7 Grenadier is selected!) -->
         <button class="cmd-btn rpg-ammo-btn hidden" id="btn-rpg-ammo" style="display:none" title="Перемкнути тип боєприпасу РПГ-7">

@@ -6,7 +6,7 @@
   const panel = root.querySelector('.sm-panel');
   let sound = true, voices = true, alert = true;
   let autoUpdate = (() => { try { return localStorage.getItem('generals-auto-update-v1') !== 'false'; } catch { return true; } })();
-  const GAME_VERSION = '1.1.26';
+  const GAME_VERSION = '1.1.27';
   // Bot cap follows the map (the lobby is the source of truth via room.maxBots).
   // «Три рубежі» (3 місця): 1 гравець + до 2 ботів, кожен з власною базою.
   // Карта на 6 гравців дозволить до 5 ботів.
@@ -304,6 +304,7 @@
   root.addEventListener('change', e => { if (lobbySocket?.readyState === WebSocket.OPEN) { if(e.target.dataset.botId && e.target.dataset.botField){const key=e.target.dataset.botField,v=e.target.value;lobbySocket.send(JSON.stringify({type:'bot_configure',id:e.target.dataset.botId,[key]:key==='position'?(v?Number(v):null):key==='team'?Number(v):v}));} if(e.target.id === 'lan-team') lobbySocket.send(JSON.stringify({type:'configure',team:Number(e.target.value)})); if(e.target.id === 'lan-army') lobbySocket.send(JSON.stringify({type:'configure',army:e.target.value})); } if (e.target.dataset.setting === 'sound') sound = e.target.checked; if (e.target.dataset.setting === 'voices') voices = e.target.checked; if (e.target.dataset.setting === 'alert') alert = e.target.checked; if (e.target.dataset.setting === 'autoUpdate') setAutoUpdate(e.target.checked); });
   // Keep menu interaction from triggering game shortcuts or map input.
   ['keydown','keyup','pointerdown','pointerup','pointermove','wheel','contextmenu'].forEach(type => root.addEventListener(type, e => e.stopPropagation()));
+  window.addEventListener('steppe-exit', () => { closeLobby(); vsBots = false; panel.hidden = true; root.querySelectorAll('[data-page]').forEach(b => b.classList.remove('active')); });
   window.addEventListener('steppe-ready', () => { ready = true; updateReady(); if (pendingStart) { const launch = pendingStart; launchNetworkMatch(launch); return; } const saved=savedLobby(); if(saved && !window.__steppeSkipResumePrompt && panel.hidden && !lobbySocket) show(saved.mode==='internet'?'internet':'online'); });
   if (window.__steppeReady) { ready = true; updateReady(); }
   setTimeout(updateReady, 4000); // показати помилку ініціалізації гри, якщо вона була
