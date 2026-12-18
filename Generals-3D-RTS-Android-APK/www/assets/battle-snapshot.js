@@ -14,9 +14,9 @@ export function createLocalBattleSnapshot({ units, buildings, state, mapSize }) 
     time: numberOrNull(state.matchTime),
     paused: !!state.paused,
     ended: !!state.ended,
-    // These keys are the two sides of the existing local game, not multiplayer slots.
-    economy: { player: numberOrNull(buildings.economy?.player), enemy: numberOrNull(buildings.economy?.enemy) },
-    loanCooldown: { player: numberOrNull(buildings.loanCooldown?.player), enemy: numberOrNull(buildings.loanCooldown?.enemy) },
+    // Per-army economy keys ('player', 'enemy', 'enemy2', ... — one per team).
+    economy: Object.fromEntries(Object.entries(buildings.economy || {}).map(([k, v]) => [k, numberOrNull(v)])),
+    loanCooldown: Object.fromEntries(Object.entries(buildings.loanCooldown || {}).map(([k, v]) => [k, numberOrNull(v)])),
     t64TechLevel: numberOrNull(buildings.t64TechLevel),
     units: units.units.map(u => ({
       id: `unit:${u.id}`, team: u.team, type: u.kind,

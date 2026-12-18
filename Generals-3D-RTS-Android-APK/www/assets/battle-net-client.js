@@ -149,7 +149,12 @@ function refreshSessionBanner() {
     return;
   }
   if (state.role === 'host') {
-    setBanner(state.side1Human ? 'LAN-бій · ви власник симуляції' : 'LAN-бій · ви власник, протилежна сторона — бот', { tone: 'info' });
+    const teamsNow = new Set((state.armyBases || []).map(b => b.team));
+    const alliesNow = (state.botAgents || []).filter(a => a.team === 'player').length;
+    setBanner(teamsNow.size > 2
+      ? 'Вільна сутичка · кожен за себе · команд: ' + teamsNow.size
+      : alliesNow > 0 ? 'Бій · на вашій стороні союзний бот'
+      : state.side1Human ? 'LAN-бій · ви власник симуляції' : 'LAN-бій · ви власник, протилежна сторона — бот', { tone: 'info' });
   } else {
     setBanner('LAN-бій · ваша сторона підключена', { tone: 'info' });
   }
@@ -220,18 +225,52 @@ function ensureLaunchFromWindow() {
     const otherSite = side === 0 ? side1.site : side0.site;
     state.sites = { player: sites[ownSite] || sites[1], enemy: sites[otherSite] || sites[2] };
   }
-  // Multi-bot battles: every extra bot on the enemy side gets its own base on a
-  // free map site. The engine keeps two sides, so the bots share the enemy side
-  // while each keeps a separate base. The planned 6-player map allows 5 bots.
-  const enemyBots = Array.isArray(side1.bots) ? side1.bots : [];
-  const takenSites = new Set([side0.site, side1.site]);
-  const extraEnemySites = [];
-  for (const bot of enemyBots.slice(1)) {
-    let site = bot && Number.isInteger(bot.site) && !takenSites.has(bot.site) ? bot.site : null;
-    if (site == null) site = [1, 2, 3, 4, 5, 6].find(n => !takenSites.has(n) && sites[n]) ?? null;
-    if (site != null && sites[site]) { takenSites.add(site); extraEnemySites.push(sites[site]); }
+  // Flexible battles (host runs the simulation): every lobby team becomes its
+  // own army ('player' = host team, 'enemy', 'enemy2', ... for the others).
+  // Every bot gets its own base and commands only its own units (botTag), so
+  // bots on the host team fight as allies with separate bases and free-for-all
+  // works with one army per team.
+  if (role === 'host') {
+    const takenSites = new Set();
+    const validPos = [1, 2, 3, 4, 5, 6].filter(n => sites[n]);
+    const pickSite = (preferred) => {
+      const candidates = Array.isArray(preferred) ? preferred : [preferred];
+      for (const n of candidates) if (Number.isInteger(n) && sites[n] && !takenSites.has(n)) return n;
+      return validPos.find(n => !takenSites.has(n)) ?? validPos[0] ?? 1;
+    };
+    const sortedSides = [...match.sides].sort((a, b) => (a.team === side0.team ? -1 : b.team === side0.team ? 1 : a.index - b.index));
+    const armyBases = [];
+    const botAgents = [];
+    const sitesByTeam = {};
+    const sideIndexByTeam = {};
+    let enemyIdx = 0;
+    for (const s of sortedSides) {
+      const engineTeam = s.team === side0.team ? 'player' : (enemyIdx === 0 ? 'enemy' : 'enemy' + (enemyIdx + 1));
+      if (engineTeam !== 'player') enemyIdx++;
+      sideIndexByTeam[engineTeam] = s.index;
+      const sBots = Array.isArray(s.bots) ? s.bots : [];
+      const sHumans = Array.isArray(s.members) ? s.members : [];
+      let mainSite = null;
+      if (sHumans.length > 0 || sBots.length === 0) {
+        mainSite = pickSite(s.site);
+        armyBases.push({ team: engineTeam, site: sites[mainSite], botTag: null, difficulty: null });
+        sitesByTeam[engineTeam] = sites[mainSite];
+      }
+      for (const bot of sBots) {
+        const bsite = pickSite(bot && bot.site);
+        armyBases.push({ team: engineTeam, site: sites[bsite], botTag: 'bot_' + bot.id, difficulty: bot.difficulty || 'normal' });
+        botAgents.push({ key: 'bot_' + bot.id, team: engineTeam, botTag: 'bot_' + bot.id, difficulty: bot.difficulty || 'normal' });
+        if (sitesByTeam[engineTeam] == null) sitesByTeam[engineTeam] = sites[bsite];
+      }
+    }
+    state.sitesByTeam = sitesByTeam;
+    state.sideIndexByTeam = sideIndexByTeam;
+    state.armyBases = armyBases;
+    state.botAgents = botAgents;
+    if (sitesByTeam.player) state.sites.player = sitesByTeam.player;
+    if (sitesByTeam.enemy) state.sites.enemy = sitesByTeam.enemy;
   }
-  state.enemyExtraSites = role === 'host' ? extraEnemySites : [];
+  state.enemyExtraSites = [];
 }
 
 const isHost = () => state.mode === 'host' && state.role === 'host';
@@ -240,6 +279,7 @@ const isGuest = () => state.mode === 'guest';
 function siteForTeam(team) {
   ensureLaunchFromWindow();
   const local = buildSites();
+  if (state.mode && state.sitesByTeam && state.sitesByTeam[team]) return state.sitesByTeam[team];
   if (!state.mode) return team === 'player' ? local[1] : local[2];
   return state.sites[team === 'player' ? 'player' : 'enemy'] || (team === 'player' ? local[1] : local[2]);
 }
@@ -263,7 +303,7 @@ function teamHasExtras(team) {
 function enemyAutoTarget() {
   ensureLaunchFromWindow();
   if (isGuest()) return false;
-  if (state.mode === 'host') return state.side1IsAi;
+  if (state.mode === 'host') return state.side1IsAi || (Array.isArray(state.botAgents) && state.botAgents.length > 0);
   return true;
 }
 // In a LAN battle with a human on the opposing side, units of the local enemy
@@ -281,8 +321,8 @@ function aiBase() {
 }
 function aiEnabled() {
   ensureLaunchFromWindow();
-  if (state.mode === 'host') return state.side1IsAi;
   if (isGuest()) return false;
+  if (state.mode === 'host') return state.side1IsAi || (Array.isArray(state.botAgents) && state.botAgents.length > 0);
   return true;
 }
 function guestSideHuman() {
@@ -292,6 +332,26 @@ function guestSideHuman() {
 function enemyExtraSites() {
   ensureLaunchFromWindow();
   return Array.isArray(state.enemyExtraSites) ? state.enemyExtraSites : [];
+}
+function armyBases() {
+  ensureLaunchFromWindow();
+  if (state.mode && Array.isArray(state.armyBases) && state.armyBases.length) return state.armyBases;
+  return [
+    { team: 'player', site: siteForTeam('player'), botTag: null, difficulty: null },
+    { team: 'enemy', site: siteForTeam('enemy'), botTag: null, difficulty: null },
+  ];
+}
+function aiAgents() {
+  ensureLaunchFromWindow();
+  const maxFor = d => (d === 'easy' ? 7 : d === 'hard' ? 13 : 10);
+  const scaleFor = d => (d === 'easy' ? 0.72 : d === 'hard' ? 1.4 : 1);
+  const decorate = list => {
+    const perTeam = {};
+    for (const a of list) perTeam[a.team] = (perTeam[a.team] || 0) + 1;
+    return list.map(a => ({ ...a, maxTanks: maxFor(a.difficulty) + (perTeam[a.team] - 1) * 4, scale: scaleFor(a.difficulty) }));
+  };
+  if (state.mode && Array.isArray(state.botAgents) && state.botAgents.length) return decorate(state.botAgents);
+  return decorate([{ key: 'enemy', team: 'enemy', botTag: null, difficulty: 'normal' }]);
 }
 
 // ---------------------------------------------------------------------------
@@ -365,15 +425,17 @@ function startNetworkSession() {
 }
 
 function applyAiDifficulty() {
-  if (!state.side1IsAi) return;
-  const ai = state.ctx.getAI();
+  const ai = state.ctx && state.ctx.getAI ? state.ctx.getAI() : null;
   if (!ai) return;
+  if (typeof ai.configureAgents === 'function') {
+    ai.configureAgents(aiAgents());
+    return;
+  }
+  if (!state.side1IsAi) return;
   const side1 = state.match.sides.find(s => s.index === 1);
   const difficulty = side1 && side1.difficulty;
   const scale = difficulty === 'easy' ? 0.72 : difficulty === 'hard' ? 1.4 : 1;
-  // More bots on the enemy side → a stronger enemy: every extra bot adds tanks.
-  const extraBots = Math.max(0, (Array.isArray(side1 && side1.bots) ? side1.bots.length : 1) - 1);
-  ai.maxTanks = (difficulty === 'easy' ? 7 : difficulty === 'hard' ? 13 : 10) + extraBots * 4;
+  ai.maxTanks = difficulty === 'easy' ? 7 : difficulty === 'hard' ? 13 : 10;
   if (!ai.__netWrapped) {
     const orig = ai.update.bind(ai);
     ai.update = dt => orig(dt * scale);
@@ -459,8 +521,16 @@ function hostEnded(winnerSide) {
   stopHostTimers();
   const we = state.ctx.getUnits(), Q = state.ctx.getState();
   const stats = { playerLost: we.stats.playerLost, enemyDestroyed: we.stats.enemyDestroyed, time: Q.matchTime };
+  let winSide = winnerSide === 0 ? 0 : 1;
+  if (winnerSide !== 0 && state.sideIndexByTeam) {
+    try {
+      const it = state.ctx.getBuildings();
+      const alive = it.buildings.find(b => b.alive && b.team !== 'player');
+      if (alive && Number.isSafeInteger(state.sideIndexByTeam[alive.team])) winSide = state.sideIndexByTeam[alive.team];
+    } catch { /* ignore */ }
+  }
   if (state.socket && state.socket.readyState === 1 && isHost()) {
-    try { state.socket.send(JSON.stringify({ type: 'match_end', matchId: state.matchId, winnerSide, stats })); } catch { /* ignore */ }
+    try { state.socket.send(JSON.stringify({ type: 'match_end', matchId: state.matchId, winnerSide: winSide, stats })); } catch { /* ignore */ }
   }
   refreshSessionBanner();
 }
@@ -1585,5 +1655,5 @@ export function installBattleNetwork(ctx) {
 
 export const battleNet = Object.freeze({
   siteForTeam, cameraStart, teamGetsCrane, teamHasExtras, enemyAutoTarget, enemyRetaliates, aiBase,
-  aiEnabled, guestSideHuman, enemyExtraSites, isHost, isGuest, guestTick, hostEnded,
+  aiEnabled, guestSideHuman, enemyExtraSites, armyBases, aiAgents, isHost, isGuest, guestTick, hostEnded,
 });
