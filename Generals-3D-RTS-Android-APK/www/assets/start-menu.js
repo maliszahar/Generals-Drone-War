@@ -6,7 +6,7 @@
   const panel = root.querySelector('.sm-panel');
   let sound = true, voices = true, alert = true;
   let autoUpdate = (() => { try { return localStorage.getItem('generals-auto-update-v1') !== 'false'; } catch { return true; } })();
-  const GAME_VERSION = '1.1.35';
+  const GAME_VERSION = '1.1.36';
   // Bot cap follows the map (the lobby is the source of truth via room.maxBots).
   // «Три рубежі» (3 місця): 1 гравець + до 2 ботів, кожен з власною базою.
   // Карта на 6 гравців дозволить до 5 ботів.

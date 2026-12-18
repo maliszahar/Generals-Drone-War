@@ -149,15 +149,18 @@ function refreshSessionBanner() {
     setBanner('Очікуємо, поки власник гри відновить бій…', { tone: 'warn', button: 'У меню' });
     return;
   }
+  const infoFresh = state.sessionStartedAt && (Date.now() - state.sessionStartedAt < 6000);
   if (state.role === 'host') {
     const teamsNow = new Set((state.armyBases || []).map(b => b.team));
     const alliesNow = (state.botAgents || []).filter(a => a.team === 'player').length;
-    setBanner(teamsNow.size > 2
+    setBanner(infoFresh
+      ? (teamsNow.size > 2
       ? 'Вільна сутичка · кожен за себе · команд: ' + teamsNow.size
       : alliesNow > 0 ? 'Бій · на вашій стороні союзний бот'
-      : state.side1Human ? 'LAN-бій · ви власник симуляції' : 'LAN-бій · ви власник, протилежна сторона — бот', { tone: 'info' });
+      : state.side1Human ? 'LAN-бій · ви власник симуляції' : 'LAN-бій · ви власник, протилежна сторона — бот')
+      : null, { tone: 'info' });
   } else {
-    setBanner('LAN-бій · ваша сторона підключена', { tone: 'info' });
+    setBanner(infoFresh ? 'LAN-бій · ваша сторона підключена' : null, { tone: 'info' });
   }
 }
 
@@ -390,6 +393,7 @@ function startNetworkSession() {
   startKeepalive();
   state.ended = false;
   state.fatal = false;
+  state.sessionStartedAt = Date.now();
   const launch = state.launch || {};
   state.seq = Math.max(state.seq, Number.isSafeInteger(launch.lastViewSeq) ? launch.lastViewSeq : 0);
   const ctx = state.ctx;
@@ -489,7 +493,52 @@ function wrapHostManager() {
 
 function overrideRestartCallback() {
   const callbacks = state.ctx.getHud().callbacks;
-  callbacks.onRestart = () => leaveMatch({ confirmMessage: state.ended ? null : 'Покинути мережевий бій? Місце в кімнаті буде звільнено.' });
+  if (callbacks.onRestart && !state.originalRestart) state.originalRestart = callbacks.onRestart;
+  callbacks.onRestart = () => {
+    if (state.ended) { requestRematch(); return; }
+    leaveMatch({ confirmMessage: 'Покинути мережевий бій? Місце в кімнаті буде звільнено.' });
+  };
+}
+
+function requestRematch() {
+  if (!state.socket || state.socket.readyState !== 1) { showToast('Немає з’єднання з кімнатою.'); return; }
+  try { state.socket.send(JSON.stringify({ type: 'match_restart', matchId: state.matchId })); } catch { showToast('Не вдалося надіслати запит на реванш.'); }
+}
+
+function handleMatchRestart(msg) {
+  if (msg && msg.match) { state.match = msg.match; if (msg.match.id) state.matchId = msg.match.id; }
+  state.ended = false;
+  state.awaitingHost = false;
+  state.opponentStatus = null;
+  state.sessionStartedAt = Date.now();
+  if (state.role === 'host') {
+    try { if (state.originalRestart) state.originalRestart(); } catch { /* ignore */ }
+    try {
+      const we = state.ctx.getUnits();
+      we.stats.playerLost = 0; we.stats.enemyDestroyed = 0;
+    } catch { /* ignore */ }
+    startHostTimers();
+    if (state.connected) { sendHostCheckpoint(); sendHostView(); }
+  } else {
+    const ctx = state.ctx;
+    const it = ctx.getBuildings(), we = ctx.getUnits(), Q = ctx.getState();
+    we.clearAll(); it.clearAll();
+    try { ctx.getAI().reset(); } catch { /* ignore */ }
+    try { ctx.getVfx().clearAll(); } catch { /* ignore */ }
+    it.economy.player = 0; it.economy.enemy = 0;
+    it.loanCooldown.player = 0; it.loanCooldown.enemy = 0;
+    it.t64TechLevel = 0; it.t64Research = null; it._netEnemyTech = 0; it._netEnemyResearch = null;
+    if (it.bankLevel) { it.bankLevel.player = 0; it.bankLevel.enemy = 0; }
+    if (it.bankResearch) { it.bankResearch.player = null; it.bankResearch.enemy = null; }
+    it.nextId = 1; we.nextId = 1;
+    we.stats.playerLost = 0; we.stats.enemyDestroyed = 0;
+    Q.matchTime = 0; Q.ended = false; Q.paused = false;
+    Q.guardZone = null; Q.attackMoveMode = false;
+    state.lastViewSeq = 0;
+    setupGuestReplica();
+    try { ctx.getHud().hideEndGame(); ctx.getHud().hideSellModal(); } catch { /* ignore */ }
+  }
+  refreshSessionBanner();
 }
 
 // ---------------------------------------------------------------------------
@@ -1271,6 +1320,10 @@ function handleSocketMessage(event) {
 
 function handleHostMessage(msg) {
   switch (msg.type) {
+    case 'match_restart': {
+      handleMatchRestart(msg);
+      return;
+    }
     case 'match_command': {
       const outcome = applyHostCommand(msg);
       if (state.socket && state.socket.readyState === 1) {
@@ -1321,6 +1374,10 @@ function handleHostMessage(msg) {
 
 function handleGuestMessage(msg) {
   switch (msg.type) {
+    case 'match_restart': {
+      handleMatchRestart(msg);
+      return;
+    }
     case 'match_state': {
       if (msg.matchId && msg.matchId !== state.matchId) return;
       applyGuestView(msg.view);

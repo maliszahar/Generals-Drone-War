@@ -541,6 +541,18 @@ code{background:#172420;padding:1px 5px;border-radius:4px}li{margin:4px 0}a{colo
         const room = rooms.get(ws.roomCode), player = room?.players.get(ws.playerId);
         if (!player || player.ws !== ws) { error(ws, 'NOT_IN_ROOM', 'Спочатку приєднайтесь до кімнати.'); return; }
         const match = room.match;
+        if (msg.type === 'match_restart') {
+          if (room.match && player.id !== room.host) { error(ws, 'NOT_HOST', 'Лише власник може перезапустити бій.'); return; }
+          const built = buildMatch(room);
+          if (built.error) { error(ws, built.error[0], built.error[1]); publish(room); return; }
+          room.match = built.match;
+          for (const p of room.players.values()) p.ready = false;
+          const restartMessage = { type: 'match_restart', match: publicMatch(room) };
+          for (const p of room.players.values()) send(p.ws, restartMessage);
+          publish(room);
+          schedulePersist();
+          return;
+        }
         if (msg.type === 'match_result') {
           if (player.id !== room.host) { error(ws, 'NOT_HOST', 'Лише власник симуляції може надсилати стан.'); return; }
           if (!match) { error(ws, 'NO_MATCH', 'Матч не запущено.'); return; }
