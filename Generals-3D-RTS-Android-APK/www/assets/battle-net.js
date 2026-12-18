@@ -22,9 +22,10 @@ const BUILDING_TYPES = new Set(['command_center', 'war_factory', 'bank', 'barrac
 const UNIT_AMMO_MODES = new Set(['bps', 'kombat']);
 const RPG_AMMO_MODES = new Set(['heat', 'thermobaric']);
 
-function encodeUnit(u) {
+function encodeUnit(u, sideOf) {
   const record = {
-    i: u.id, s: u.team === 'player' ? 0 : 1, k: u.kind,
+    i: u.id, s: sideOf(u.team), k: u.kind,
+    bo: (u.botTag === null || u.botTag === undefined || u.botTag === '') ? null : String(u.botTag).slice(0, 24),
     x: round(u.x), z: round(u.z), h: round(u.heading, 3),
     hp: numberOrNull(u.hp), mh: numberOrNull(u.maxHp),
     fc: round(u.fireCooldown ?? 0, 2),
@@ -48,9 +49,10 @@ function encodeUnit(u) {
   return record;
 }
 
-function encodeBuilding(b) {
+function encodeBuilding(b, sideOf) {
   return {
-    i: b.id, s: b.team === 'player' ? 0 : 1, ty: b.type,
+    i: b.id, s: sideOf(b.team), ty: b.type,
+    bo: (b.botTag === null || b.botTag === undefined || b.botTag === '') ? null : String(b.botTag).slice(0, 24),
     x: round(b.x), z: round(b.z), r: round(b.rotationY, 3),
     hp: numberOrNull(b.hp), mh: numberOrNull(b.maxHp),
     uc: b.isUnderConstruction ? 1 : 0,
@@ -69,8 +71,9 @@ const encodeResearch = r => r ? {
 
 // Compact replication view sent by the host at ~10 Hz. Only living entities are
 // included; guests remove local copies that disappear from the view.
-export function createReplicationView({ units, buildings, state, seq, mapSize, teamTech = {}, teamResearch = {}, teamBankLevel = {}, teamBankResearch = {} }) {
+export function createReplicationView({ units, buildings, state, seq, mapSize, teamTech = {}, teamResearch = {}, teamBankLevel = {}, teamBankResearch = {}, sideOf }) {
   if (!units || !buildings || !state || !Array.isArray(units.units) || !Array.isArray(buildings.buildings)) throw new TypeError('Local battle is not ready');
+  const sOf = typeof sideOf === 'function' ? sideOf : (t => t === 'player' ? 0 : 1);
   const view = {
     v: NET_BATTLE_VIEW_VERSION,
     seq: Number.isSafeInteger(seq) ? seq : 0,
@@ -83,8 +86,8 @@ export function createReplicationView({ units, buildings, state, seq, mapSize, t
     res: [encodeResearch(teamResearch.player), encodeResearch(teamResearch.enemy)],
     bl: [Number.isInteger(teamBankLevel.player) ? teamBankLevel.player : 0, Number.isInteger(teamBankLevel.enemy) ? teamBankLevel.enemy : 0],
     br: [encodeResearch(teamBankResearch.player), encodeResearch(teamBankResearch.enemy)],
-    u: units.units.filter(u => u.alive).map(encodeUnit),
-    b: buildings.buildings.filter(b => b.alive).map(encodeBuilding),
+    u: units.units.filter(u => u.alive).map(u => encodeUnit(u, sOf)),
+    b: buildings.buildings.filter(b => b.alive).map(b => encodeBuilding(b, sOf)),
   };
   return view;
 }
@@ -102,7 +105,8 @@ export function validateReplicationView(view) {
   if (view.br !== undefined && (!Array.isArray(view.br) || view.br.length !== 2)) return false;  if (!Number.isFinite(view.t) || (view.p !== undefined && view.p !== 0 && view.p !== 1)) return false;
   for (const unit of view.u) {
     if (!unit || typeof unit !== 'object' || !Number.isSafeInteger(unit.i) || unit.i < 1) return false;
-    if (unit.s !== 0 && unit.s !== 1) return false;
+    if (!Number.isInteger(unit.s) || unit.s < 0 || unit.s > 5) return false;
+    if (unit.bo !== undefined && unit.bo !== null && (typeof unit.bo !== 'string' || unit.bo.length > 24)) return false;
     if (!UNIT_KINDS.has(unit.k)) return false;
     if (![unit.x, unit.z, unit.h, unit.hp, unit.mh].every(Number.isFinite)) return false;
     if (unit.lv !== undefined && (!Number.isInteger(unit.lv) || unit.lv < 0 || unit.lv > 5)) return false;
@@ -111,7 +115,8 @@ export function validateReplicationView(view) {
   }
   for (const b of view.b) {
     if (!b || typeof b !== 'object' || !Number.isSafeInteger(b.i) || b.i < 1) return false;
-    if (b.s !== 0 && b.s !== 1) return false;
+    if (!Number.isInteger(b.s) || b.s < 0 || b.s > 5) return false;
+    if (b.bo !== undefined && b.bo !== null && (typeof b.bo !== 'string' || b.bo.length > 24)) return false;
     if (!BUILDING_TYPES.has(b.ty)) return false;
     if (![b.x, b.z, b.r, b.hp, b.mh].every(Number.isFinite)) return false;
     if (b.uc !== 0 && b.uc !== 1) return false;
@@ -125,6 +130,7 @@ const decodePoint = p => p && Number.isFinite(p.x) && Number.isFinite(p.z) ? { x
 const decodeUnit = record => ({
   id: record.i,
   hostSide: record.s,
+  botTag: record.bo || null,
   kind: record.k,
   x: record.x, z: record.z, heading: record.h,
   hp: record.hp, maxHp: record.mh,
@@ -142,6 +148,7 @@ const decodeUnit = record => ({
 const decodeBuilding = record => ({
   id: record.i,
   hostSide: record.s,
+  botTag: record.bo || null,
   type: record.ty,
   x: record.x, z: record.z, rotationY: record.r,
   hp: record.hp, maxHp: record.mh,
@@ -154,7 +161,10 @@ const decodeBuilding = record => ({
 });
 
 export function localTeamForHostSide(hostSide, guestSide) {
-  return hostSide === guestSide ? 'player' : 'enemy';
+  const base = s => s === 0 ? 'player' : (s === 1 ? 'enemy' : 'enemy' + s);
+  if (hostSide === guestSide) return 'player';
+  const other = base(hostSide);
+  return other === 'player' ? base(guestSide) : other;
 }
 
 // Guest-side replica. Handlers create/update/remove real game entities (or test
@@ -165,7 +175,7 @@ export function createGuestReplica({
   spawnBuilding, updateBuilding, removeBuilding,
   setMeta,
 }) {
-  if (guestSide !== 0 && guestSide !== 1) throw new TypeError('Invalid guest side');
+  if (!Number.isInteger(guestSide) || guestSide < 0 || guestSide > 5) throw new TypeError('Invalid guest side');
   if ([spawnUnit, updateUnit, removeUnit, spawnBuilding, updateBuilding, removeBuilding, setMeta].some(fn => typeof fn !== 'function')) throw new TypeError('Handlers are required');
   const units = new Map();
   const buildings = new Map();

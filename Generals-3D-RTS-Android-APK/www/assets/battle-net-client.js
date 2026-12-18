@@ -6,7 +6,8 @@
 import {
   createReplicationView, validateReplicationView, createGuestReplica,
   createCheckpoint, validateCheckpoint, chunkUnits, NET_COMMAND_ERRORS,
-} from './battle-net.js?rev=2';
+  localTeamForHostSide,
+} from './battle-net.js?rev=3';
 
 const RESUME_KEY = 'generals-lobby-resume-v1';
 
@@ -203,7 +204,7 @@ function ensureLaunchFromWindow() {
   const side0 = match.sides.find(s => s.index === 0) || match.sides[0];
   const side1 = match.sides.find(s => s.index === 1) || match.sides[1];
   const role = launch.isHost ? 'host' : 'guest';
-  const side = launch.side === 1 ? 1 : 0;
+  const side = Number.isInteger(launch.side) ? Math.max(0, Math.min(5, launch.side)) : 0;
   state.role = role;
   state.mode = role;
   state.side = side;
@@ -225,6 +226,25 @@ function ensureLaunchFromWindow() {
     const otherSite = side === 0 ? side1.site : side0.site;
     state.sites = { player: sites[ownSite] || sites[1], enemy: sites[otherSite] || sites[2] };
   }
+  // Army palette: every lobby participant picked a unique color in the room.
+  // Key the map by the LOCAL engine team names (same mapping as the replica)
+  // plus per-bot army keys, so units render in their army's color.
+  try {
+    const PAL = { blue: '#2574cc', red: '#bc3939', green: '#3c9752', yellow: '#b99520', purple: '#884eb2', orange: '#cd6c26' };
+    const FALLBACKS = ['#2574cc', '#bc3939', '#3c9752', '#b99520', '#884eb2', '#cd6c26'];
+    const colors = {};
+    for (const s2 of match.sides) {
+      const localName = localTeamForHostSide(s2.index, side);
+      const idx = Number.isInteger(s2.index) ? s2.index : 0;
+      colors[localName] = PAL[s2.color] || s2.color || FALLBACKS[idx % FALLBACKS.length];
+      for (const bot of (Array.isArray(s2.bots) ? s2.bots : [])) {
+        colors['bot_' + bot.id] = PAL[bot.color] || bot.color || colors[localName];
+      }
+    }
+    if (!colors.player) colors.player = '#2574cc';
+    state.armyColors = colors;
+    if (typeof window !== 'undefined') window.__steppeArmyColors = colors;
+  } catch { /* palette is cosmetic */ }
   // Flexible battles (host runs the simulation): every lobby team becomes its
   // own army ('player' = host team, 'enemy', 'enemy2', ... for the others).
   // Every bot gets its own base and commands only its own units (botTag), so
@@ -490,6 +510,11 @@ function hostSnapshotSource() {
   const it = ctx.getBuildings(), we = ctx.getUnits(), Q = ctx.getState();
   return {
     units: we, buildings: it, state: Q, mapSize: ctx.mapSize,
+    sideOf: (team) => {
+      const m = state.sideIndexByTeam;
+      if (m && Number.isInteger(m[team])) return m[team];
+      return team === 'player' ? 0 : 1;
+    },
     teamTech: { player: getTech(it, 'player'), enemy: getTech(it, 'enemy') },
     teamResearch: { player: getResearch(it, 'player'), enemy: getResearch(it, 'enemy') },
     teamBankLevel: { player: (it.bankLevel && it.bankLevel.player) || 0, enemy: (it.bankLevel && it.bankLevel.enemy) || 0 },
@@ -553,6 +578,7 @@ function setupGuestReplica() {
       else if (decoded.kind === 'akm' || decoded.kind === 'pkm' || decoded.kind === 'rpg7' || decoded.kind === 'javelin')
         entity = we.spawnInfantry(decoded.kind, localTeam, decoded.x, decoded.z, decoded.heading);
       else entity = we.spawnT64Level(localTeam, decoded.x, decoded.z, decoded.heading, decoded.level ?? 0);
+      if (entity && decoded.botTag) entity.botTag = decoded.botTag;
       if (!entity) return null;
       entity.id = decoded.id;
       if (decoded.id >= we.nextId) we.nextId = decoded.id + 1;
@@ -575,6 +601,7 @@ function setupGuestReplica() {
     },
     spawnBuilding(decoded, localTeam) {
       const building = it._add(decoded.type, localTeam, decoded.x, decoded.z, decoded.rotationY, it.templates[decoded.type], decoded.isUnderConstruction);
+      if (building && decoded.botTag) building.botTag = decoded.botTag;
       building.id = decoded.id;
       if (decoded.id >= it.nextId) it.nextId = decoded.id + 1;
       applyGuestBuilding(building, decoded);
