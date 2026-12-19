@@ -59,3 +59,10 @@
 
 /* Separate single-player battle setup; the lobby data stays local and hidden. */
 .bots-panel .lan-settings-preview{background:#172620;border:1px solid #a99c6a66;padding:8px 12px}.bots-panel .lan-preview-row{min-height:38px}.bots-panel .lan-map>span{font-weight:700;letter-spacing:.08em}.bots-panel .lan-map-board{margin-top:12px}.bots-panel [data-action="lan-start"]{width:100%;min-height:48px;background:#bca05c;border:1px solid #dfc27b;color:#111a17!important;margin-top:12px}.bots-panel [data-action="lan-start"]:disabled{opacity:.5;cursor:not-allowed}.bots-panel #lan-start-reason{color:#e7c88a}
+
+/* T21: top players table */
+.top-table{width:100%;border-collapse:collapse;font-family:ui-monospace,monospace;font-size:11px;color:#dce9d8;margin-top:8px}
+.top-table th{border:1px solid rgba(255,215,0,.35);padding:4px 7px;font-size:9.5px;letter-spacing:.05em;color:#ffd700;text-align:center;background:rgba(255,255,255,.06)}
+.top-table td{border:1px solid rgba(145,175,138,.22);padding:3px 7px;text-align:right}
+.top-table td:nth-child(2){text-align:left;font-weight:700;color:#fff}
+.sm-link.sm-link-active{background:rgba(255,215,0,.28);border-color:#ffd700;color:#ffd700}

@@ -58,6 +58,7 @@ export function createLobbyServer({
   function serializeState() {
     return {
       v: 1,
+      playerStats: [...playerStats.entries()],
       rooms: [...rooms.values()].map(room => ({
         code: room.code,
         host: room.host,
@@ -86,6 +87,85 @@ export function createLobbyServer({
       console.error('Could not persist lobby state:', err.message);
     }
   }
+  // T21: per-player statistics (aggregated on the server) + rematch flow
+  const playerStats = new Map();
+  const REMATCH_WINDOW_MS = 30000;
+  const getStat = (name) => { let st = playerStats.get(name); if (!st) { st = { played: 0, won: 0, lost: 0, vsWins: 0 }; playerStats.set(name, st); } return st; };
+  function clearRematch(room) {
+    if (room.rematch) {
+      if (room.rematch.timer) { clearTimeout(room.rematch.timer); room.rematch.timer = null; }
+      room.rematch = null;
+    }
+  }
+  function rematchJoiners(room) {
+    const rm = room.rematch;
+    return rm ? [...rm.joined].map(id => { const p = room.players.get(id); return p ? { id: p.id, name: p.name || '' } : null; }).filter(Boolean) : [];
+  }
+  function checkRematchEarly(room) {
+    const rm = room.rematch;
+    if (!rm) return;
+    const others = [...room.players.values()].filter(p => p.id !== rm.initiator);
+    if (others.length === 0 || others.every(p => rm.joined.has(p.id) || rm.declined.has(p.id))) finishRematch(room);
+  }
+  function finishRematch(room) {
+    const rm = room.rematch;
+    if (!rm) return;
+    const joiners = [...rm.joined].filter(id => room.players.has(id));
+    const initiator = rm.initiator;
+    clearRematch(room);
+    if (joiners.length < 2) {
+      for (const p of room.players.values()) send(p.ws, { type: 'rematch_cancelled', reason: 'NO_JOINERS' });
+      return;
+    }
+    const humans = joiners.map(id => room.players.get(id)).filter(Boolean);
+    const bots = [...room.bots.values()];
+    const newHost = humans.find(p => p.id === initiator) || humans[0];
+    if (room.host !== newHost.id) room.host = newHost.id;
+    for (const p of room.players.values()) p.ready = false;
+    const built = buildBotMatch(room, humans, bots, newHost);
+    if (built.error) {
+      for (const p of room.players.values()) send(p.ws, { type: 'rematch_cancelled', reason: built.error[0], message: built.error[1] });
+      return;
+    }
+    room.match = built.match;
+    const publicM = publicMatch(room);
+    for (const p of room.players.values()) {
+      if (joiners.includes(p.id)) {
+        send(p.ws, {
+          type: 'rematch_start', match: publicM,
+          youHost: p.id === room.host,
+          youSide: room.match.participants.get(p.id) ?? 0,
+          joiners: joiners.map(id => { const q = room.players.get(id); return { id, name: (q && q.name) || '' }; }),
+        });
+      } else {
+        send(p.ws, { type: 'rematch_missed' });
+      }
+    }
+    publish(room);
+    schedulePersist();
+  }
+  function recordMatchStats(room, msg) {
+    try {
+      const results = msg.stats && Array.isArray(msg.stats.results) ? msg.stats.results : [];
+      if (!results.length) return;
+      const match = room.match;
+      for (const r of results) {
+        if (!r || typeof r.id !== 'string') continue;
+        const p = room.players.get(r.id);
+        const name = ((p && p.name) || (typeof r.name === 'string' ? r.name : '')).slice(0, 24);
+        if (!name) continue;
+        const st = getStat(name);
+        st.played++;
+        if (r.won) {
+          st.won++;
+          const sideIdx = Number.isSafeInteger(r.side) ? r.side : -1;
+          const humanOpponent = match && sideIdx >= 0 && [...match.participants.entries()].some(([pid, sidx]) => pid !== r.id && sidx !== sideIdx && room.players.has(pid));
+          if (humanOpponent) st.vsWins++;
+        } else st.lost++;
+      }
+      schedulePersist();
+    } catch (err) { console.error('recordMatchStats:', err.message); }
+  }
   function schedulePersist() {
     if (!persistPath || persistTimer) return;
     persistTimer = setTimeout(() => { persistTimer = null; writePersistedNow(); }, 300);
@@ -104,6 +184,18 @@ export function createLobbyServer({
     let data;
     try { data = JSON.parse(fs.readFileSync(persistPath, 'utf8')); } catch { return; }
     if (!data || data.v !== 1 || !Array.isArray(data.rooms)) return;
+    if (Array.isArray(data.playerStats)) {
+      for (const entry of data.playerStats) {
+        if (!Array.isArray(entry) || typeof entry[0] !== 'string' || !entry[0] || !entry[1] || typeof entry[1] !== 'object') continue;
+        const v = entry[1];
+        playerStats.set(entry[0].slice(0, 24), {
+          played: Number.isFinite(v.played) ? v.played : 0,
+          won: Number.isFinite(v.won) ? v.won : 0,
+          lost: Number.isFinite(v.lost) ? v.lost : 0,
+          vsWins: Number.isFinite(v.vsWins) ? v.vsWins : 0,
+        });
+      }
+    }
     const now = Date.now();
     for (const src of data.rooms) {
       if (!src || typeof src.code !== 'string' || !isValidCode(src.code)) continue;
@@ -397,6 +489,7 @@ code{background:#172420;padding:1px 5px;border-radius:4px}li{margin:4px 0}a{colo
         difficulty: members.length === 0 ? (teamBots.find(b => ['easy', 'normal', 'hard'].includes(b.difficulty))?.difficulty ?? 'normal') : null,
         color: (members[0] && members[0].color) || (teamBots[0] && teamBots[0].color) || null,
         members: members.map(p => p.id),
+        memberNames: Object.fromEntries(members.map(p => [p.id, p.name || ''])),
         bots: botList,
       });
     }
@@ -465,11 +558,21 @@ code{background:#172420;padding:1px 5px;border-radius:4px}li{margin:4px 0}a{colo
       if (!msg || typeof msg !== 'object' || Array.isArray(msg) || typeof msg.type !== 'string') {
         error(ws, 'BAD_MESSAGE', 'Невірний формат.'); return;
       }
-      const isMatchMessage = msg.type.startsWith('match_');
+      const isMatchMessage = msg.type.startsWith('match_') || msg.type.startsWith('rematch_');
       if (checkRate(ws, isMatchMessage ? 'match' : 'lobby', isMatchMessage ? 400 : 40)) {
         ws.close(1008, 'Rate limit'); return;
       }
       if (msg.type === 'ping') { send(ws, { type: 'pong', t: msg.t }); return; }
+      if (msg.type === 'top_players') {
+        try {
+          const rows = [...playerStats.entries()]
+            .map(([name, st]) => ({ name, played: st.played || 0, won: st.won || 0, lost: st.lost || 0, vsWins: st.vsWins || 0 }))
+            .sort((a, b) => (b.vsWins - a.vsWins) || (b.won - a.won) || (b.played - a.played) || a.name.localeCompare(b.name))
+            .slice(0, 100);
+          send(ws, { type: 'top_players', rows });
+        } catch { send(ws, { type: 'top_players', rows: [] }); }
+        return;
+      }
       if (msg.type === 'leave') { detach(ws); send(ws, { type: 'left' }); return; }
       if (msg.type === 'resume') {
         if (ws.roomCode) { error(ws, 'ALREADY_IN_ROOM', 'Спочатку залиште кімнату.'); return; }
@@ -560,6 +663,40 @@ code{background:#172420;padding:1px 5px;border-radius:4px}li{margin:4px 0}a{colo
           schedulePersist();
           return;
         }
+        if (msg.type === 'rematch_request' || msg.type === 'rematch_join' || msg.type === 'rematch_decline') {
+          if (msg.type === 'rematch_request') {
+            if (room.match) { error(ws, 'MATCH_RUNNING', 'Бій уже триває.'); return; }
+            if (room.rematch) { error(ws, 'REMATCH_ACTIVE', 'Реванш уже запропоновано.'); return; }
+            const others = [...room.players.values()].filter(p => p.id !== player.id);
+            if (others.length < 1) { error(ws, 'NO_PLAYERS', 'Немає інших гравців для реваншу.'); return; }
+            room.rematch = { initiator: player.id, deadline: Date.now() + REMATCH_WINDOW_MS, joined: new Set([player.id]), declined: new Set(), timer: null };
+            room.rematch.timer = setTimeout(() => { try { finishRematch(room); } catch (err) { console.error('rematch timer:', err.message); } }, REMATCH_WINDOW_MS);
+            room.rematch.timer.unref?.();
+            for (const p of room.players.values()) {
+              if (p.id === player.id) send(p.ws, { type: 'rematch_joined', joiners: rematchJoiners(room) });
+              else send(p.ws, { type: 'rematch_offer', fromName: player.name || 'Гравець', deadline: room.rematch.deadline });
+            }
+            return;
+          }
+          const rm = room.rematch;
+          if (!rm) return;
+          if (msg.type === 'rematch_join') {
+            rm.joined.add(player.id);
+            rm.declined.delete(player.id);
+            for (const p of room.players.values()) send(p.ws, { type: 'rematch_joined', joiners: rematchJoiners(room) });
+            checkRematchEarly(room);
+            return;
+          }
+          if (player.id === rm.initiator) {
+            clearRematch(room);
+            for (const p of room.players.values()) send(p.ws, { type: 'rematch_cancelled', reason: 'CANCELLED' });
+            return;
+          }
+          rm.declined.add(player.id);
+          rm.joined.delete(player.id);
+          checkRematchEarly(room);
+          return;
+        }
         if (msg.type === 'match_result') {
           if (player.id !== room.host) { error(ws, 'NOT_HOST', 'Лише власник симуляції може надсилати стан.'); return; }
           if (!match) { error(ws, 'NO_MATCH', 'Матч не запущено.'); return; }
@@ -602,6 +739,15 @@ code{background:#172420;padding:1px 5px;border-radius:4px}li{margin:4px 0}a{colo
               enemyDestroyed: Number.isFinite(msg.stats.enemyDestroyed) ? msg.stats.enemyDestroyed : 0,
               time: Number.isFinite(msg.stats.time) ? msg.stats.time : 0,
             } : { playerLost: 0, enemyDestroyed: 0, time: 0 };
+            if (msg.stats && Array.isArray(msg.stats.rows)) {
+              stats.rows = msg.stats.rows.slice(0, 12).map(r => r && typeof r === 'object' ? {
+                name: String(r.name || '').slice(0, 24), isBot: !!r.isBot,
+                builtT: +r.builtT || 0, builtP: +r.builtP || 0, builtB: +r.builtB || 0,
+                killT: +r.killT || 0, killP: +r.killP || 0, killB: +r.killB || 0,
+                lost: +r.lost || 0, earned: Math.round(+r.earned || 0), survived: Math.round(+r.survived || 0),
+              } : null).filter(Boolean);
+            }
+            recordMatchStats(room, msg);
             const endMessage = { type: 'match_end', matchId: match.id, winnerSide: msg.winnerSide, stats };
             room.match = null;
             clearReady(room);

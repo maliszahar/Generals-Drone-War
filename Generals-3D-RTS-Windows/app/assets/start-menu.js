@@ -1,12 +1,12 @@
 (() => {
   const root = document.getElementById('start-menu');
   let ready = false;
-  root.innerHTML = `<div class="sm-shell"><header class="sm-brand"><span class="sm-mark">✦</span><span>GENERALS <small>DRONE WAR</small></span></header><main class="sm-main"><p class="sm-eyebrow">ТВОЯ СТРАТЕГІЯ · ТВОЯ ПЕРЕМОГА</p><h1>ПОЛЕ <em>БОЮ</em><br>ЧЕКАЄ</h1><p class="sm-intro">Командуй військом, розвивай базу та захищай свою землю.</p><nav class="sm-nav" aria-label="Режими гри"><button data-page="bots" class="sm-primary">🤖 &nbsp; БІЙ ПРОТИ БОТІВ <span>›</span></button><button data-page="mission">◈ &nbsp; МІСІЯ <span>›</span></button><button data-page="online">⌁ &nbsp; LAN <span>›</span></button><button data-page="internet">◎ &nbsp; ІНТЕРНЕТ <span>›</span></button><button data-page="settings">⚙ &nbsp; НАЛАШТУВАННЯ <span>›</span></button><button data-action="quit-game">✕ &nbsp; ВИЙТИ З ГРИ <span>›</span></button></nav><div id="update-banner" class="sm-update-banner" hidden><span class="sm-update-ver">Доступне оновлення</span><button type="button" data-action="update-now">Оновити</button><button type="button" class="sm-update-close" data-action="dismiss-update" aria-label="Закрити">✕</button></div>
+  root.innerHTML = `<div class="sm-shell"><header class="sm-brand"><span class="sm-mark">✦</span><span>GENERALS <small>DRONE WAR</small></span></header><main class="sm-main"><p class="sm-eyebrow">ТВОЯ СТРАТЕГІЯ · ТВОЯ ПЕРЕМОГА</p><h1>ПОЛЕ <em>БОЮ</em><br>ЧЕКАЄ</h1><p class="sm-intro">Командуй військом, розвивай базу та захищай свою землю.</p><nav class="sm-nav" aria-label="Режими гри"><button data-page="bots" class="sm-primary">🤖 &nbsp; БІЙ ПРОТИ БОТІВ <span>›</span></button><button data-page="mission">◈ &nbsp; МІСІЯ <span>›</span></button><button data-page="online">⌁ &nbsp; LAN <span>›</span></button><button data-page="internet">◎ &nbsp; ІНТЕРНЕТ <span>›</span></button><button data-page="top">🏆 &nbsp; ТОП ГРАВЦІВ <span>›</span></button><button data-page="settings">⚙ &nbsp; НАЛАШТУВАННЯ <span>›</span></button><button data-action="quit-game">✕ &nbsp; ВИЙТИ З ГРИ <span>›</span></button></nav><div id="update-banner" class="sm-update-banner" hidden><span class="sm-update-ver">Доступне оновлення</span><button type="button" data-action="update-now">Оновити</button><button type="button" class="sm-update-close" data-action="dismiss-update" aria-label="Закрити">✕</button></div>
 <p class="sm-foot">TACTICAL STRATEGY &nbsp; / &nbsp; УКРАЇНА</p></main><section class="sm-panel" hidden aria-live="polite"></section></div>`;
   const panel = root.querySelector('.sm-panel');
   let sound = true, voices = true, alert = true;
   let autoUpdate = (() => { try { return localStorage.getItem('generals-auto-update-v1') !== 'false'; } catch { return true; } })();
-  const GAME_VERSION = '1.1.37';
+  const GAME_VERSION = '1.1.38';
   // Bot cap follows the map (the lobby is the source of truth via room.maxBots).
   // «Три рубежі» (3 місця): 1 гравець + до 2 ботів, кожен з власною базою.
   // Карта на 6 гравців дозволить до 5 ботів.
@@ -84,16 +84,140 @@
       connectLobby('resume');
     }, delay);
   }
+  // T21: player name + local stats + top page
+  function playerName(){try{return (localStorage.getItem('generals-player-name-v1')||'').trim().slice(0,24)}catch{return ''}}
+  function setPlayerName(n){const v=String(n||'').trim().slice(0,24);try{ v ? localStorage.setItem('generals-player-name-v1',v) : localStorage.removeItem('generals-player-name-v1'); }catch{} if(v) window.__steppePlayerName=v; return v;}
+  window.__steppePlayerName = playerName();
+  let lastMenuPage='';
+  const statsKey='generals-stats-v1';
+  function localStats(){try{const v=JSON.parse(localStorage.getItem(statsKey));return v&&typeof v==='object'?v:{}}catch{return {}}}
+  function localStatsRecord(name,mode,won){
+    try{
+      const st=localStats();
+      const key=name||'Гравець';
+      let rec=st[key];
+      if(!rec||typeof rec!=='object')rec={played:0,won:0,lost:0,modes:{}};
+      const m=rec.modes&&typeof rec.modes==='object'?rec.modes:{};
+      const mm=m[mode]&&typeof m[mode]==='object'?m[mode]:{played:0,won:0,lost:0};
+      rec.played=(rec.played||0)+1; mm.played=(mm.played||0)+1;
+      if(won){rec.won=(rec.won||0)+1;mm.won=(mm.won||0)+1;}else{rec.lost=(rec.lost||0)+1;mm.lost=(mm.lost||0)+1;}
+      m[mode]=mm; rec.modes=m;
+      st[key]=rec;
+      localStorage.setItem(statsKey,JSON.stringify(st));
+    }catch{}
+  }
+  window.addEventListener('steppe-match-over', e => {
+    try{ const d=e.detail||{}; localStatsRecord(playerName()||'Гравець', window.__steppeLastMode||'bots', !!d.won); }catch{}
+  });
+  let topScope='internet';
+  function topUrlFor(scope){
+    try{
+      const saved=savedLobby();
+      const hostInput=panel.querySelector('#lan-host');
+      let host=(hostInput&&hostInput.value.trim())||'';
+      if(scope==='internet'){
+        if(host&&/^wss:/.test(host)){ const parsed=new URL(host); return parsed.origin+'/lobby'; }
+        if(saved&&saved.mode==='internet'&&saved.url) return saved.url;
+        return null;
+      }
+      if(!host){
+        if(saved&&saved.mode==='online'&&saved.url) return saved.url;
+        host=savedHosts()[0]||'';
+      }
+      if(!host) return null;
+      if(/^[a-zA-Z0-9.-]+(?::[0-9]{1,5})?$/.test(host)) return 'ws://'+host+(host.includes(':')?'':':8080')+'/lobby';
+      return null;
+    }catch{return null}
+  }
+  const escTop=v=>String(v==null?'':v).replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[c]));
+  function renderTopRows(rows,scope,err){
+    const box=panel.querySelector('#top-table');
+    if(!box) return;
+    if(err){ box.innerHTML='<p class="sm-note">Сервер недоступний. Вкажіть робочу адресу на вкладці '+(scope==='internet'?'ІНТЕРНЕТ':'LAN')+' або спробуйте пізніше.</p>'; return; }
+    if(scope==='bots'){
+      const st=localStats();
+      const name=playerName()||'Гравець';
+      const rec=st[name];
+      if(!rec){ box.innerHTML='<p class="sm-note">Ще немає зіграних боїв проти ботів. Зіграйте бій — статистика збережеться на цьому ПК.</p>'; return; }
+      const m=rec.modes||{};
+      const where=[m.bots?'боти':'',m.lan?'LAN':'',m.internet?'інтернет':''].filter(Boolean).join(', ')||'—';
+      box.innerHTML='<table class="top-table"><thead><tr><th>Гравець</th><th>Зіграно</th><th>Перемог</th><th>Поразок</th><th>Де грав</th></tr></thead><tbody><tr><td>'+escTop(name)+'</td><td>'+(rec.played||0)+'</td><td>'+(rec.won||0)+'</td><td>'+(rec.lost||0)+'</td><td>'+where+'</td></tr></tbody></table><p class="sm-note">Особиста статистика зберігається на цьому ПК.</p>';
+      return;
+    }
+    if(!rows||!rows.length){ box.innerHTML='<p class="sm-note">На сервері ще немає записів. Зіграйте мережевий бій — результати зберігаються на сервері.</p>'; return; }
+    box.innerHTML='<table class="top-table"><thead><tr><th>#</th><th>Гравець</th><th>Зіграно</th><th>Перемог</th><th>Поразок</th><th>Перемог над гравцями</th></tr></thead><tbody>'+rows.slice(0,100).map((r,i)=>'<tr><td>'+(i+1)+'</td><td>'+escTop(r.name)+'</td><td>'+(r.played||0)+'</td><td>'+(r.won||0)+'</td><td>'+(r.lost||0)+'</td><td>'+(r.vsWins||0)+'</td></tr>').join('')+'</tbody></table>';
+  }
+  function fetchTop(scope){
+    const box=panel.querySelector('#top-table');
+    if(!box) return;
+    if(scope==='bots'){ renderTopRows(null,'bots'); return; }
+    const url=topUrlFor(scope);
+    if(!url){ box.innerHTML='<p class="sm-note">Вкажіть адресу сервера на вкладці '+(scope==='internet'?'ІНТЕРНЕТ':'LAN')+', щоб завантажити топ.</p>'; return; }
+    box.innerHTML='<p class="sm-note">Завантаження…</p>';
+    let done=false;
+    let ws2=null;
+    try{ ws2=new WebSocket(url); }catch{ renderTopRows(null,scope,true); return; }
+    const finish=(rows,err)=>{
+      if(done) return; done=true;
+      clearTimeout(timer);
+      try{ ws2.close(); }catch{}
+      renderTopRows(rows,scope,err);
+    };
+    const timer=setTimeout(()=>finish(null,true),5000);
+    ws2.onmessage=ev=>{
+      try{
+        const msg=JSON.parse(ev.data);
+        if(msg&&msg.type==='top_players') finish(Array.isArray(msg.rows)?msg.rows:[],false);
+      }catch{}
+    };
+    ws2.onerror=()=>finish(null,true);
+    ws2.onopen=()=>{ try{ ws2.send(JSON.stringify({type:'top_players'})); }catch{ finish(null,true); } };
+  }
+  function setupTopPage(){
+    topScope='internet';
+    const tabs=panel.querySelector('#top-tabs');
+    if(tabs) tabs.addEventListener('click', e=>{
+      const b=e.target.closest('[data-top]');
+      if(!b) return;
+      topScope=b.dataset.top;
+      tabs.querySelectorAll('[data-top]').forEach(x=>x.classList.toggle('sm-link-active',x===b));
+      fetchTop(topScope);
+    });
+    if(tabs){ tabs.querySelectorAll('[data-top]').forEach(x=>x.classList.toggle('sm-link-active',x.dataset.top==='internet')); }
+    fetchTop('internet');
+  }
+  function showNamePopup(){
+    if (document.getElementById('sm-name-popup')) return;
+    const pop=document.createElement('div');
+    pop.id='sm-name-popup';
+    pop.className='rematch-prompt';
+    pop.innerHTML='<h3>Ваше ім’я у грі</h3><p>Введіть ім’я чи нік, як бачитимуть вас інші гравці.</p><input id="sm-name-input" maxlength="24" placeholder="Ваш нік" style="width:240px;padding:8px 10px;border-radius:5px;border:1px solid rgba(255,215,0,.5);background:#0d1316;color:#fff;font-size:13px"><div class="rp-actions"><button id="sm-name-save">Зберегти</button><button id="sm-name-later" class="rp-no">Пізніше</button></div>';
+    document.body.appendChild(pop);
+    const input=pop.querySelector('#sm-name-input');
+    const save=()=>{
+      const v=setPlayerName(input.value);
+      if(!v){ input.focus(); return; }
+      const ni=panel.querySelector('#lan-name'); if(ni) ni.value=v;
+      pop.remove();
+    };
+    pop.querySelector('#sm-name-save').addEventListener('click', save);
+    input.addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); save(); } });
+    pop.querySelector('#sm-name-later').addEventListener('click', ()=>pop.remove());
+    setTimeout(()=>{ try{ input.focus(); }catch{} },60);
+  }
   const templates = {
     battle: `<p class="sm-eyebrow">ЛОКАЛЬНИЙ БІЙ</p><h2>Налаштування бою</h2><p class="sm-description">Локальний бій проти комп’ютера на новій великій карті. Третє місце поки порожнє.</p><dl class="sm-details"><div><dt>Карта</dt><dd>Три рубежі · площа ×14</dd></div><div><dt>Гравці</dt><dd>2: ви та комп’ютер</dd></div><div><dt>Сторони</dt><dd>Україна проти Росії</dd></div><div><dt>Команди</dt><dd>Дві ворожі сторони</dd></div></dl><p class="sm-note">Для повноцінного бою з вибором команди та складності ботів — обери режим «БОТИ». Швидкий бій тут — Україна проти Росії на карті «Три рубежі».</p><button class="sm-primary sm-launch" data-action="start" disabled>ПІДГОТОВКА ГРИ…</button>`,
     mission: `<p class="sm-eyebrow">КАМПАНІЯ</p><h2>Місії</h2><p class="sm-description">Сюжетні місії ще не реалізовані. Поки що можна зіграти локальний бій проти комп’ютера.</p>`,
     online: `<p class="sm-eyebrow">ЛОКАЛЬНА МЕРЕЖА · ЕКСПЕРИМЕНТ</p><h2>LAN-кімната</h2><div id="lan-entry"><p class="sm-description">Кімната для майбутніх карт до шести учасників. На цій карті лише три позиції. LAN-бій: комп’ютер власника кімнати виконує справжню симуляцію, інші гравці бачать її та керують своєю стороною. Карта має 3 місця: грайте «кожен за себе» (кожен бот — окрема команда), угрупованнями (кілька ботів в одній команді) або з союзним ботом на вашій стороні.</p><label class="lan-field">IP комп’ютера-сервера <small>(тільки для приєднання)</small><input id="lan-host" type="text" placeholder="Наприклад, 192.168.1.10" autocomplete="off" spellcheck="false" list="lan-host-history"></label><label class="lan-field">Твоє ім’я<input id="lan-name" type="text" maxlength="24" placeholder="Гравець" autocomplete="nickname"></label><label class="lan-field">Код кімнати <small>(3 літери + 2 цифри)</small><input id="lan-code" type="text" maxlength="8" placeholder="Наприклад KOT47" autocomplete="off" spellcheck="false" autocapitalize="characters"></label><label class="lan-field">Пароль кімнати <small>(необов’язково при створенні)</small><input id="lan-create-password" type="password" maxlength="64" autocomplete="new-password"></label><label class="lan-field" id="lan-join-password-field" hidden>Пароль кімнати<input id="lan-join-password" type="password" maxlength="64" autocomplete="off"></label><div class="lan-actions"><button type="button" data-action="lan-create">СТВОРИТИ</button><button type="button" data-action="lan-join">ПРИЄДНАТИСЬ</button><button type="button" data-action="lobby-resume" hidden>ПОВЕРНУТИСЯ ДО КІМНАТИ / БОЮ</button></div></div><p id="lan-status" class="sm-note" role="status">Запустіть LAN-лобі на одному ПК. Порт: 8080. Кожен гравець — окрема команда (1 і 2).</p><details class="sm-note" style="margin:6px 0 10px"><summary style="cursor:pointer;font-weight:700">Як увімкнути LAN-бій (інструкція)</summary><div style="margin-top:6px;line-height:1.55"><b>1.</b> На ПК власника поставте Node.js 20+ (nodejs.org → кнопка LTS, далі «Next»). Гостю Node.js не потрібен. Перевірка: відкрийте «Командний рядок» і напишіть <code>node -v</code> — має бути <code>v20</code> або новіше.<br><b>2.</b> Запустіть <code>Start-LAN-Lobby.bat</code>. Дочекайтеся рядка <code>LAN lobby and host-authoritative battle relay on 0.0.0.0:8080</code>. Вікно не закривайте.<br><b>3.</b> Брандмауер: якщо Windows не запитав дозволу (часто буває) — запустіть <code>Allow-LAN-Firewall.bat</code> (сам попросить права адміністратора) або в PowerShell від адміністратора виконайте <code>New-NetFirewallRule -DisplayName "Generals LAN 8080" -Direction Inbound -Protocol TCP -LocalPort 8080 -Action Allow -Profile Private</code>. Якщо Wi-Fi у Параметрах позначено як «Публічна мережа» — перемкніть на «Приватна», інакше правило не подіє.<br><b>4.</b> Перевірка з другого ПК: у браузері відкрийте <code>http://IP-власника:8080/</code> — має з’явитися зелена сторінка «LAN-сервер працює». Якщо ні — запустіть на ПК-власника <code>Check-LAN.bat</code> (покаже профіль мережі, IP, правило брандмауера й чи відповідає сервер). Деякі роутери блокують зв’язок між пристроями — тоді роздайте Wi-Fi з телефона на обидва ПК.<br><b>5.</b> Далі: власник — «СТВОРИТИ», гість — IP + код + «ПРИЄДНАТИСЬ». Код короткий, на кшталт <code>KOT47</code>. IP власника запам’ятовується у списку (поле IP має історію). <b>Важливо:</b> призначте різні команди (власник — 1, гість — 2), інакше двоє ПК керуватимуть однією армією.<br><b>Обрив зв’язку:</b> гра сама перепідключається 2 хвилини; якщо IP змінився — впишіть новий IP і натисніть «ПОВЕРНУТИСЯ ДО КІМНАТИ / БОЮ».</div></details><section id="lan-room-screen" class="lan-room-screen" hidden><div class="lan-invite"><div><small>IP</small><strong id="lan-addresses">—</strong></div><div><small>КОД</small><strong id="lan-display-code"></strong></div><div><small>ПАРОЛЬ</small><strong id="lan-display-password"></strong></div><button type="button" data-action="lan-copy">СКОПІЮВАТИ ВСЕ</button></div><p id="lan-copy-status" class="sm-note" role="status"></p><p id="lan-room" class="lan-room" hidden></p><ul id="lan-players" class="lan-players"></ul><div class="lan-layout"><div class="lan-map"><span>КАРТА · ТРИ РУБЕЖІ · 3 МІСЦЯ</span><div class="lan-map-board"><button type="button" data-position="1" title="Місце 1">1</button><button type="button" data-position="2" title="Місце 2">2</button><button type="button" data-position="3" title="Місце 3">3</button></div><button type='button' data-action='lan-map-review' disabled class='lan-map-review'>ОГЛЯД КАРТИ</button></div><div class="lan-settings-preview"><div class="lan-preview-row"><span>Карта</span><button type="button" disabled>Три рубежі ▾</button></div><div class='lan-section-title' style='font-weight:800;letter-spacing:.4px;margin:10px 0 6px;font-size:12px;opacity:.9;border-top:1px solid rgba(255,255,255,.12);padding-top:8px'>👤 Я</div><label class="lan-preview-row"><span>Моя команда</span><select id="lan-team" aria-label="Номер команди"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option></select></label><label class="lan-preview-row"><span>Моя армія</span><select id="lan-army" aria-label="Моя армія"><option value="ukraine">Україна</option></select></label><div class="lan-preview-row lan-color-row"><span>Колір</span><div id="lan-colors" role="group" aria-label="Мій колір"><button type="button" data-color="blue" title="Синій" aria-label="Синій"></button><button type="button" data-color="red" title="Червоний" aria-label="Червоний"></button><button type="button" data-color="green" title="Зелений" aria-label="Зелений"></button><button type="button" data-color="yellow" title="Жовтий" aria-label="Жовтий"></button><button type="button" data-color="purple" title="Фіолетовий" aria-label="Фіолетовий"></button><button type="button" data-color="orange" title="Помаранчевий" aria-label="Помаранчевий"></button></div></div><div class='lan-section-title' style='font-weight:800;letter-spacing:.4px;margin:10px 0 6px;font-size:12px;opacity:.9;border-top:1px solid rgba(255,255,255,.12);padding-top:8px'>🤖 Боти</div><button type='button' data-action='lan-bot-add' style='width:100%;margin-bottom:6px'>ДОДАТИ БОТА +</button><div id='lan-bots'></div></div></div><p id="lan-solo-note" class="lan-warning" hidden>Немає інших гравців</p><p id="lan-start-reason" class="sm-note" role="status"></p><div class="lan-bottom-actions"><button type="button" class="lan-exit" data-action="lan-leave" hidden>ВИЙТИ</button><button type="button" data-action="lan-start" disabled title="Дочекайтеся готовності всіх гравців">LAN · СТАРТ</button><button type="button" data-action="lan-solo-test" title="Окремий локальний бій; налаштування кімнати не застосовуються" hidden disabled>ТЕСТ</button><button type="button" class="lan-ready" data-action="lan-ready">ГОТОВИЙ</button></div></section>`,
-    settings: `<p class="sm-eyebrow">ПАРАМЕТРИ</p><h2>Налаштування</h2><label class="sm-switch"><span>Звук у бою<small>Можна змінити також під час гри</small></span><input type="checkbox" data-setting="sound"></label><label class="sm-switch"><span>Голоси підрозділів</span><input type="checkbox" data-setting="voices"></label><label class="sm-switch"><span>Тривога про атаку<small>Працює навіть коли решту звуків вимкнено</small></span><input type="checkbox" data-setting="alert"></label><p class="sm-note">Окремі налаштування інших звуків поки недоступні.</p><hr class="sm-sep"><p class="sm-upd-title">ОНОВЛЕННЯ · <span id="update-current">v${GAME_VERSION}</span></p><div class="sm-upd-row"><span id="update-status" class="sm-upd-status" role="status">Перевірка…</span><button type="button" class="sm-link" data-action="check-update">Перевірити</button><button type="button" class="sm-link sm-upd-go" data-action="update-now" hidden>Оновити</button></div><button type="button" class="sm-link" data-action="toggle-changelog">Що нового ▾</button><div id="changelog" class="sm-changelog" hidden></div><div class="sm-upd-auto"><span>Авто-перевірка</span><input type="checkbox" data-setting="autoUpdate"></div>`
+    top: `<p class="sm-eyebrow">СТАТИСТИКА</p><h2>Топ гравців</h2><p class="sm-description">Рейтинг гравців на серверах та ваша статистика. Інтернет — топ-100 за перемогами над іншими гравцями.</p><div class="sm-upd-row" id="top-tabs"><button type="button" class="sm-link" data-top="internet">Інтернет</button><button type="button" class="sm-link" data-top="lan">LAN</button><button type="button" class="sm-link" data-top="bots">Проти ботів</button></div><div id="top-table"><p class="sm-note">Завантаження…</p></div>`,
+    settings: `<p class="sm-eyebrow">ПАРАМЕТРИ</p><h2>Налаштування</h2><label class="sm-switch"><span>Ім’я гравця<small>Як вас бачать інші гравці</small></span><input type="text" id="player-name-input" maxlength="24" style="max-width:190px;background:#0d1316;color:#fff;border:1px solid rgba(145,175,138,.38);border-radius:5px;padding:6px 8px;font-size:12.5px"></label><label class="sm-switch"><span>Звук у бою<small>Можна змінити також під час гри</small></span><input type="checkbox" data-setting="sound"></label><label class="sm-switch"><span>Голоси підрозділів</span><input type="checkbox" data-setting="voices"></label><label class="sm-switch"><span>Тривога про атаку<small>Працює навіть коли решту звуків вимкнено</small></span><input type="checkbox" data-setting="alert"></label><p class="sm-note">Окремі налаштування інших звуків поки недоступні.</p><hr class="sm-sep"><p class="sm-upd-title">ОНОВЛЕННЯ · <span id="update-current">v${GAME_VERSION}</span></p><div class="sm-upd-row"><span id="update-status" class="sm-upd-status" role="status">Перевірка…</span><button type="button" class="sm-link" data-action="check-update">Перевірити</button><button type="button" class="sm-link sm-upd-go" data-action="update-now" hidden>Оновити</button></div><button type="button" class="sm-link" data-action="toggle-changelog">Що нового ▾</button><div id="changelog" class="sm-changelog" hidden></div><div class="sm-upd-auto"><span>Авто-перевірка</span><input type="checkbox" data-setting="autoUpdate"></div>`
   };
   templates.internet = templates.online;
   templates.bots = templates.online;
   function show(page) {
     closeLobby();
+    if (page === 'bots' || page === 'online' || page === 'internet') lastMenuPage = page;
+    else if (page === 'mission') lastMenuPage = '';
     if (page === 'bots') { vsBots = true; lobbyMode = 'online'; }
     else { vsBots = false; lobbyMode = page === 'internet' ? 'internet' : 'online'; }
     panel.hidden = false;
@@ -106,6 +230,9 @@
       panel.querySelector('#lan-status').textContent='Вкажіть адресу захищеного WSS-сервера, який ви запустили самостійно.';
     }
     if (page === 'online' || page === 'internet') { fillHostHistory(); const saved=savedLobby(), button=panel.querySelector('[data-action="lobby-resume"]'); if(saved && saved.mode===lobbyMode){ button.hidden=false; const hint=panel.querySelector('#lan-status'); if(hint) hint.textContent='Є збережене місце в кімнаті. Натисніть «ПОВЕРНУТИСЯ ДО КІМНАТИ / БОЮ» (діє 2 хвилини).'; const hi=panel.querySelector('#lan-host'); if(hi && !hi.value.trim()){ try{ hi.value=new URL(saved.url).hostname; }catch{} } } }
+    if (page === 'online' || page === 'internet') { const ni=panel.querySelector('#lan-name'); if(ni && !ni.value.trim() && playerName()) ni.value=playerName(); }
+    if (page === 'settings') { const pi=panel.querySelector('#player-name-input'); if(pi){ pi.value=playerName(); pi.addEventListener('change',()=>{ setPlayerName(pi.value); pi.value=playerName(); }); } }
+    if (page === 'top') { setupTopPage(); }
     if (page === 'bots') { setupBotsMode(); return; }
 
     root.querySelectorAll('[data-page]').forEach(b => b.classList.toggle('active', b.dataset.page === page));
@@ -163,6 +290,7 @@
     hide(panel.querySelector('#lan-solo-note'));
   }
   function setupBotsMode() {
+    window.__steppeLastMode = 'bots';
     const eyebrow = panel.querySelector('.sm-eyebrow'); if (eyebrow) eyebrow.textContent = 'ОДИН ГРАВЕЦЬ ПРОТИ КОМП’ЮТЕРА';
     const h2 = panel.querySelector('h2'); if (h2) h2.textContent = 'Бій проти ботів';
     const statusEl = panel.querySelector('#lan-status'); if (statusEl) statusEl.textContent = 'Готуємо бій проти ботів…';
@@ -174,7 +302,7 @@
     const copyBtn = panel.querySelector('[data-action="lan-copy"]'); if (copyBtn) copyBtn.hidden = true;
     const soloNote = panel.querySelector('#lan-solo-note'); if (soloNote) soloNote.hidden = true;
     const readyBtn = panel.querySelector('[data-action="lan-ready"]'); if (readyBtn) readyBtn.hidden = true;
-    const name = panel.querySelector('#lan-name'); if (name && !name.value.trim()) name.value = 'Гравець';
+    const name = panel.querySelector('#lan-name'); if (name && !name.value.trim()) name.value = playerName() || 'Гравець';
     const host = panel.querySelector('#lan-host'); if (host) host.value = '127.0.0.1';
     const teamSel = panel.querySelector('#lan-team'); if (teamSel && (Number(teamSel.value) > 2 || !teamSel.value)) teamSel.value = '1';
     applyBotsLayout();
@@ -182,7 +310,7 @@
   }
   function connectLobby(action) {
     const saved = action === 'resume' ? savedLobby() : null;
-    const status=panel.querySelector('#lan-status'), host=panel.querySelector('#lan-host').value.trim(), name=panel.querySelector('#lan-name').value.trim(), code=panel.querySelector('#lan-code').value.replace(/\s+/g,'').toUpperCase(); if(action!=='resume') rememberHost(host);
+    const status=panel.querySelector('#lan-status'), host=panel.querySelector('#lan-host').value.trim(), name=panel.querySelector('#lan-name').value.trim(), code=panel.querySelector('#lan-code').value.replace(/\s+/g,'').toUpperCase(); if(action!=='resume') rememberHost(host); if(name) setPlayerName(name);
     const password=action === 'resume' ? '' : panel.querySelector(action === 'create' ? '#lan-create-password' : '#lan-join-password').value;
     if (action === 'resume' && (!saved || saved.mode!==lobbyMode)) {status.textContent='Немає збереженого місця у кімнаті.';return;}
     if (action !== 'resume') {
@@ -244,6 +372,8 @@
   // (steppe-ready). If the host presses LAN · СТАРТ before that, remember the
   // launch and fire it the moment the engine is ready instead of dropping it.
   function launchNetworkMatch(launch) {
+    window.__steppeLastMode = vsBots ? 'bots' : (lobbyMode === 'internet' ? 'internet' : 'lan');
+    window.__steppePlayerName = playerName() || window.__steppePlayerName || '';
     window.__steppeMatchLaunch = launch;
     if (ready) {
       pendingStart = null;
@@ -334,10 +464,26 @@
   root.addEventListener('change', e => { if (lobbySocket?.readyState === WebSocket.OPEN) { if(e.target.dataset.botId && e.target.dataset.botField){const key=e.target.dataset.botField,v=e.target.value;lobbySocket.send(JSON.stringify({type:'bot_configure',id:e.target.dataset.botId,[key]:key==='position'?(v?Number(v):null):key==='team'?Number(v):v}));} if(e.target.id === 'lan-team') lobbySocket.send(JSON.stringify({type:'configure',team:Number(e.target.value)})); if(e.target.id === 'lan-army') lobbySocket.send(JSON.stringify({type:'configure',army:e.target.value})); } if (e.target.dataset.setting === 'sound') sound = e.target.checked; if (e.target.dataset.setting === 'voices') voices = e.target.checked; if (e.target.dataset.setting === 'alert') alert = e.target.checked; if (e.target.dataset.setting === 'autoUpdate') setAutoUpdate(e.target.checked); });
   // Keep menu interaction from triggering game shortcuts or map input.
   ['keydown','keyup','pointerdown','pointerup','pointermove','wheel','contextmenu'].forEach(type => root.addEventListener(type, e => e.stopPropagation()));
-  window.addEventListener('steppe-exit', () => { if (window.__steppePreviewMode) { window.__steppePreviewMode = false; root.hidden = false; return; } closeLobby(); vsBots = false; panel.hidden = true; root.querySelectorAll('[data-page]').forEach(b => b.classList.remove('active')); });
+  window.addEventListener('steppe-exit', () => {
+    const goBack = () => {
+      try {
+        if (lastMenuPage === 'bots' || lastMenuPage === 'online' || lastMenuPage === 'internet') { show(lastMenuPage); return; }
+      } catch { /* ignore */ }
+      panel.hidden = true;
+    };
+    if (window.__steppePreviewMode) { window.__steppePreviewMode = false; root.hidden = false; goBack(); return; }
+    closeLobby(); vsBots = false;
+    root.querySelectorAll('[data-page]').forEach(b => b.classList.remove('active'));
+    goBack();
+  });
   window.addEventListener('steppe-ready', () => { ready = true; updateReady(); if (pendingStart) { const launch = pendingStart; launchNetworkMatch(launch); return; } const saved=savedLobby(); if(saved && !window.__steppeSkipResumePrompt && panel.hidden && !lobbySocket) show(saved.mode==='internet'?'internet':'online'); });
   if (window.__steppeReady) { ready = true; updateReady(); }
   setTimeout(updateReady, 4000); // показати помилку ініціалізації гри, якщо вона була
   // Авто-перевірка оновлень при запуску (увімкнено за замовчуванням).
   if (autoUpdate) setTimeout(() => { try { checkForUpdate(false); } catch {} }, 1800);
+  if (!playerName()) setTimeout(showNamePopup, 700);
+  window.addEventListener('steppe-start', () => {
+    const p = document.getElementById('sm-name-popup');
+    if (p && p.parentNode) p.parentNode.removeChild(p);
+  });
 })();

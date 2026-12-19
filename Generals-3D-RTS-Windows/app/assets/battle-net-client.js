@@ -276,12 +276,12 @@ function ensureLaunchFromWindow() {
       let mainSite = null;
       if (sHumans.length > 0 || sBots.length === 0) {
         mainSite = pickSite(s.site);
-        armyBases.push({ team: engineTeam, site: sites[mainSite], botTag: null, difficulty: null });
+        armyBases.push({ team: engineTeam, site: sites[mainSite], botTag: null, difficulty: null, name: (sHumans.map(m => (m && m.name) || (typeof m === 'string' && s.memberNames && s.memberNames[m]) || '').filter(Boolean).join(' + ')) || (engineTeam === 'player' ? (localName() || 'Ви') : 'Гравець') });
         sitesByTeam[engineTeam] = sites[mainSite];
       }
       for (const bot of sBots) {
         const bsite = pickSite(bot && bot.site);
-        armyBases.push({ team: engineTeam, site: sites[bsite], botTag: 'bot_' + bot.id, difficulty: bot.difficulty || 'normal' });
+        armyBases.push({ team: engineTeam, site: sites[bsite], botTag: 'bot_' + bot.id, difficulty: bot.difficulty || 'normal', name: (bot.name || 'Бот') + ' (' + (_diffLabel[bot.difficulty] || bot.difficulty || 'нормальний') + ')' });
         botAgents.push({ key: 'bot_' + bot.id, team: engineTeam, botTag: 'bot_' + bot.id, difficulty: bot.difficulty || 'normal' });
         if (sitesByTeam[engineTeam] == null) sitesByTeam[engineTeam] = sites[bsite];
       }
@@ -355,13 +355,23 @@ function guestSideHuman() {
 function enemyExtraSites() {
   ensureLaunchFromWindow();
   return Array.isArray(state.enemyExtraSites) ? state.enemyExtraSites : [];
-}
-function armyBases() {
+}  const _diffLabel = { easy: 'легкий', normal: 'нормальний', hard: 'важкий' };
+  function localName() {
+    try { return (window.localStorage.getItem('generals-player-name-v1') || '').trim().slice(0, 24); } catch { return ''; }
+  }
+  function participantName(team, botTag) {
+    ensureLaunchFromWindow();
+    const list = state.armyBases || [];
+    const hit = list.find(b => b.team === team && (b.botTag || null) === (botTag || null));
+    if (hit && hit.name) return hit.name;
+    return botTag ? 'Бот' : (team === 'player' ? (localName() || 'Ви') : ('Ворог' + (team === 'enemy' ? '' : ' ' + String(team).replace('enemy', ''))));
+  }
+  function armyBases() {
   ensureLaunchFromWindow();
   if (state.mode && Array.isArray(state.armyBases) && state.armyBases.length) return state.armyBases;
   return [
-    { team: 'player', site: siteForTeam('player'), botTag: null, difficulty: null },
-    { team: 'enemy', site: siteForTeam('enemy'), botTag: null, difficulty: null },
+    { team: 'player', site: siteForTeam('player'), botTag: null, difficulty: null, name: localName() || 'Ви' },
+    { team: 'enemy', site: siteForTeam('enemy'), botTag: null, difficulty: null, name: 'Ворог' },
   ];
 }
 function aiAgents() {
@@ -501,12 +511,158 @@ function overrideRestartCallback() {
 }
 
 function requestRematch() {
-  if (!state.socket || state.socket.readyState !== 1) { showToast('Немає з’єднання з кімнатою.'); return; }
-  try { state.socket.send(JSON.stringify({ type: 'match_restart', matchId: state.matchId })); } catch { showToast('Не вдалося надіслати запит на реванш.'); }
+  let humansInMatch = 0;
+  try {
+    for (const sd of (state.match && Array.isArray(state.match.sides) ? state.match.sides : [])) {
+      if (Array.isArray(sd.members)) humansInMatch += sd.members.length;
+    }
+  } catch { /* ignore */ }
+  if (!state.socket || state.socket.readyState !== 1 || humansInMatch <= 1) {
+    try {
+      if (state.originalRestart) {
+        state.originalRestart();
+        try { const we = state.ctx.getUnits(); we.stats.playerLost = 0; we.stats.enemyDestroyed = 0; } catch { /* ignore */ }
+        const hud0 = state.ctx && state.ctx.getHud ? state.ctx.getHud() : null;
+        if (hud0 && hud0.setEndgameRematch) hud0.setEndgameRematch('');
+        showToast('Новий бій проти ботів розпочинається.');
+        return;
+      }
+    } catch { /* ignore */ }
+    showToast('Немає з’єднання з кімнатою.');
+    return;
+  }
+  try {
+    state.socket.send(JSON.stringify({ type: 'rematch_request', matchId: state.matchId }));
+    state.rematchState = { initiator: true, joined: 1, deadline: Date.now() + 30000 };
+    if (!state.rematchTicker) state.rematchTicker = setInterval(() => {
+      if (!state.rematchState) { clearInterval(state.rematchTicker); state.rematchTicker = null; return; }
+      updateEndgameRematchUI();
+    }, 1000);
+    updateEndgameRematchUI();
+    showToast('Запит на реванш надіслано. Очікування інших гравців…');
+  } catch { showToast('Не вдалося надіслати запит на реванш.'); }
+}
+
+function escHtml(v) {
+  return String(v == null ? '' : v).replace(/[<>&"']/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function showRematchPrompt(fromName, deadline) {
+  if (typeof document === 'undefined') return;
+  hideRematchPrompt();
+  const el = document.createElement('div');
+  el.className = 'rematch-prompt';
+  el.id = 'rematch-prompt';
+  el.innerHTML = '<h3>Реванш</h3><p>Гравець <strong>' + escHtml(fromName) + '</strong> хоче ще зіграти.<br>Підтвердіть участь — новий бій стартує автоматично через 30 с.</p><div class="rp-actions"><button id="rp-yes">Приєднатись</button><button id="rp-no" class="rp-no">Відмовитись</button></div>';
+  document.body.appendChild(el);
+  el.querySelector('#rp-yes').addEventListener('click', () => {
+    try { if (state.socket && state.socket.readyState === 1) state.socket.send(JSON.stringify({ type: 'rematch_join', matchId: state.matchId })); } catch { /* ignore */ }
+    state.rematchState = Object.assign(state.rematchState || {}, { initiator: false, pending: true, deadline });
+    if (!state.rematchTicker) state.rematchTicker = setInterval(() => {
+      if (!state.rematchState) { clearInterval(state.rematchTicker); state.rematchTicker = null; return; }
+      updateEndgameRematchUI();
+    }, 1000);
+    hideRematchPrompt();
+    updateEndgameRematchUI();
+  });
+  el.querySelector('#rp-no').addEventListener('click', () => {
+    try { if (state.socket && state.socket.readyState === 1) state.socket.send(JSON.stringify({ type: 'rematch_decline', matchId: state.matchId })); } catch { /* ignore */ }
+    hideRematchPrompt();
+  });
+}
+
+function hideRematchPrompt() {
+  if (typeof document === 'undefined') return;
+  const el = document.getElementById('rematch-prompt');
+  if (el && el.parentNode) el.parentNode.removeChild(el);
+}
+
+function updateEndgameRematchUI() {
+  try {
+    const hud = state.ctx && state.ctx.getHud ? state.ctx.getHud() : null;
+    if (!hud || !hud.setEndgameRematch) return;
+    const rs = state.rematchState;
+    if (!rs) { hud.setEndgameRematch(''); return; }
+    if (rs.initiator) {
+      const left = Math.max(0, Math.ceil(((rs.deadline || 0) - Date.now()) / 1000));
+      hud.setEndgameRematch('Реванш: очікування інших гравців… приєдналися: ' + (rs.joined || 1) + '. Автостарт через ' + left + ' с.');
+    } else if (rs.pending) {
+      const left = Math.max(0, Math.ceil(((rs.deadline || 0) - Date.now()) / 1000));
+      hud.setEndgameRematch('Ви приєдналися до реваншу. Старт через ' + left + ' с (якщо хтось ще приєднається).');
+    }
+  } catch { /* ignore */ }
+}
+
+function handleRematchMessage(msg) {
+  switch (msg.type) {
+    case 'rematch_offer': {
+      state.rematchState = { initiator: false, joined: 0, deadline: msg.deadline || (Date.now() + 30000) };
+      updateEndgameRematchUI();
+      showRematchPrompt(msg.fromName || 'Інший гравець', state.rematchState.deadline);
+      return true;
+    }
+    case 'rematch_joined': {
+      state.rematchState = state.rematchState || {};
+      state.rematchState.joined = Array.isArray(msg.joiners) ? msg.joiners.length : (msg.joined || state.rematchState.joined);
+      if (Array.isArray(msg.joiners)) state.rematchState.joiners = msg.joiners;
+      updateEndgameRematchUI();
+      return true;
+    }
+    case 'rematch_declined':
+      return true;
+    case 'rematch_start': {
+      hideRematchPrompt();
+      state.rematchState = null;
+      try { if (state.rematchTicker) { clearInterval(state.rematchTicker); state.rematchTicker = null; } } catch { /* ignore */ }
+      try { const hud = state.ctx && state.ctx.getHud ? state.ctx.getHud() : null; if (hud && hud.setEndgameRematch) hud.setEndgameRematch(''); } catch { /* ignore */ }
+      try {
+        if (typeof window !== 'undefined' && msg && msg.match) {
+          window.__steppeMatchLaunch = {
+            match: msg.match, side: msg.youSide, isHost: !!msg.youHost,
+            code: state.code, token: state.token, url: state.url, resumed: false,
+          };
+          state.mode = null;
+          state.armyBases = null;
+          state.botAgents = null;
+          state.sites = {};
+        }
+      } catch { /* ignore */ }
+      handleMatchRestart(msg);
+      return true;
+    }
+    case 'rematch_missed': {
+      hideRematchPrompt();
+      state.rematchState = null;
+      try { const hud = state.ctx && state.ctx.getHud ? state.ctx.getHud() : null; if (hud && hud.setEndgameRematch) hud.setEndgameRematch('Новий бій розпочався без вас.'); } catch { /* ignore */ }
+      showToast('Новий бій розпочався без вас.');
+      return true;
+    }
+    case 'rematch_cancelled': {
+      hideRematchPrompt();
+      state.rematchState = null;
+      try { if (state.rematchTicker) { clearInterval(state.rematchTicker); state.rematchTicker = null; } } catch { /* ignore */ }
+      try { const hud = state.ctx && state.ctx.getHud ? state.ctx.getHud() : null; if (hud && hud.setEndgameRematch) hud.setEndgameRematch('Ніхто не приєднався — реванш скасовано.'); } catch { /* ignore */ }
+      showToast('Ніхто не приєднався — реванш скасовано.');
+      return true;
+    }
+  }
+  return false;
 }
 
 function handleMatchRestart(msg) {
   if (msg && msg.match) { state.match = msg.match; if (msg.match.id) state.matchId = msg.match.id; }
+  if (msg && typeof msg.youHost === 'boolean') state.role = msg.youHost ? 'host' : 'guest';
+  if (msg && Number.isSafeInteger(msg.youSide)) state.side = Math.max(0, Math.min(5, msg.youSide));
+  if (msg && msg.match) {
+    try {
+      const sides = Array.isArray(msg.match.sides) ? msg.match.sides : [];
+      const findSide = idx => sides.find(x => x.index === idx) || sides[idx] || {};
+      const side1 = findSide(state.side === 0 ? 1 : 0);
+      state.side1IsAi = !!side1.ai;
+      state.side1Human = Array.isArray(side1.members) && side1.members.length > 0;
+    } catch { /* ignore */ }
+  }
+  ensureLaunchFromWindow();
   state.ended = false;
   state.awaitingHost = false;
   state.opponentStatus = null;
@@ -594,7 +750,6 @@ function hostEnded(winnerSide) {
   state.ended = true;
   stopHostTimers();
   const we = state.ctx.getUnits(), Q = state.ctx.getState();
-  const stats = { playerLost: we.stats.playerLost, enemyDestroyed: we.stats.enemyDestroyed, time: Q.matchTime };
   let winSide = winnerSide === 0 ? 0 : 1;
   if (winnerSide !== 0 && state.sideIndexByTeam) {
     try {
@@ -603,6 +758,22 @@ function hostEnded(winnerSide) {
       if (alive && Number.isSafeInteger(state.sideIndexByTeam[alive.team])) winSide = state.sideIndexByTeam[alive.team];
     } catch { /* ignore */ }
   }
+  const stats = { playerLost: we.stats.playerLost, enemyDestroyed: we.stats.enemyDestroyed, time: Q.matchTime };
+  try { if (typeof window !== 'undefined' && window.__steppeMatchRows) stats.rows = window.__steppeMatchRows(); } catch { /* ignore */ }
+  try {
+    const results = [];
+    if (state.match && Array.isArray(state.match.sides)) {
+      for (const sd of state.match.sides) {
+        const wonSide = (sd.index === winSide);
+        for (const m of (Array.isArray(sd.members) ? sd.members : [])) {
+          const mid = (m && m.id) || (typeof m === 'string' ? m : '');
+          const mname = (m && m.name) || (sd.memberNames && mid && sd.memberNames[mid]) || '';
+          if (mid) results.push({ id: mid, name: mname, won: wonSide, side: sd.index });
+        }
+      }
+    }
+    stats.results = results;
+  } catch { /* ignore */ }
   if (state.socket && state.socket.readyState === 1 && isHost()) {
     try { state.socket.send(JSON.stringify({ type: 'match_end', matchId: state.matchId, winnerSide: winSide, stats })); } catch { /* ignore */ }
   }
@@ -1314,6 +1485,7 @@ function handleSocketMessage(event) {
   if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return;
   if (!state.mode) return;
   if (msg.type === 'pong') { state.lastPongAt = Date.now(); return; }
+  if (handleRematchMessage(msg)) return;
   if (state.role === 'host') handleHostMessage(msg);
   else handleGuestMessage(msg);
 }
@@ -1404,7 +1576,7 @@ function handleGuestMessage(msg) {
       try {
         ctx.getAudio().updateEngineRumble(0);
         ctx.getAudio().playEndGame(won);
-        ctx.getHud().showEndGame(won, stats, stats.time || Q.matchTime);
+        ctx.getHud().showEndGame(won, stats, stats.time || Q.matchTime, stats.rows);
       } catch { /* ignore */ }
       refreshSessionBanner();
       return;
@@ -1739,5 +1911,5 @@ export function installBattleNetwork(ctx) {
 
 export const battleNet = Object.freeze({
   siteForTeam, cameraStart, teamGetsCrane, teamHasExtras, enemyAutoTarget, enemyRetaliates, aiBase,
-  aiEnabled, guestSideHuman, enemyExtraSites, armyBases, aiAgents, isHost, isGuest, guestTick, hostEnded,
+  aiEnabled, guestSideHuman, enemyExtraSites, armyBases, participantName, localName, aiAgents, isHost, isGuest, guestTick, hostEnded,
 });
