@@ -480,7 +480,7 @@ code{background:#172420;padding:1px 5px;border-radius:4px}li{margin:4px 0}a{colo
         team,
         site: mainSite ?? botList[0].site,
         ai: members.length === 0,
-        difficulty: members.length === 0 ? (teamBots.find(b => ['easy', 'normal', 'hard'].includes(b.difficulty))?.difficulty ?? 'normal') : null,
+        difficulty: members.length === 0 ? (teamBots.find(b => (typeof b.difficulty === 'number') || ['easy', 'normal', 'hard'].includes(b.difficulty))?.difficulty ?? 'normal') : null,
         color: (members[0] && members[0].color) || (teamBots[0] && teamBots[0].color) || null,
         members: members.map(p => p.id),
         memberNames: Object.fromEntries(members.map(p => [p.id, p.name || ''])),
@@ -857,7 +857,7 @@ code{background:#172420;padding:1px 5px;border-radius:4px}li{margin:4px 0}a{colo
             if (msg.position != null && members(room).some(p => p.id !== bot.id && p.position === msg.position)) { error(ws, 'POSITION_TAKEN', 'Це місце вже зайняте.'); publish(room); return; }
             if (msg.team !== undefined && (!Number.isInteger(msg.team) || msg.team < 1 || msg.team > 6)) { error(ws, 'BAD_TEAM', 'Номер команди має бути від 1 до 6.'); return; }
             if (msg.army !== undefined && msg.army !== 'ukraine') { error(ws, 'BAD_ARMY', 'Поки доступна лише Україна.'); return; }
-            if (msg.difficulty !== undefined && !['easy', 'normal', 'hard'].includes(msg.difficulty)) { error(ws, 'BAD_DIFFICULTY', 'Невірна складність.'); return; }
+            if (msg.difficulty !== undefined && !(typeof msg.difficulty === 'number' && Number.isInteger(msg.difficulty) && msg.difficulty >= 1 && msg.difficulty <= 5) && !['easy', 'normal', 'hard'].includes(msg.difficulty)) { error(ws, 'BAD_DIFFICULTY', 'Складність: зірки 1-5 або легкий/середній/важкий.'); return; }
             if (msg.color !== undefined && (!colors.includes(msg.color) || members(room).some(p => p.id !== bot.id && p.color === msg.color))) { error(ws, 'BAD_COLOR', 'Колір уже зайнятий.'); publish(room); return; }
             for (const key of ['position', 'team', 'difficulty', 'color', 'army']) if (msg[key] !== undefined) bot[key] = msg[key];
           }

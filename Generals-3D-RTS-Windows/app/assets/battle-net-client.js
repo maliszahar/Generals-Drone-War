@@ -281,7 +281,7 @@ function ensureLaunchFromWindow() {
       }
       for (const bot of sBots) {
         const bsite = pickSite(bot && bot.site);
-        armyBases.push({ team: engineTeam, site: sites[bsite], botTag: 'bot_' + bot.id, difficulty: bot.difficulty || 'normal', name: (bot.name || 'Бот') + ' (' + (_diffLabel[bot.difficulty] || bot.difficulty || 'нормальний') + ')' });
+        armyBases.push({ team: engineTeam, site: sites[bsite], botTag: 'bot_' + bot.id, difficulty: bot.difficulty || 'normal', name: (bot.name || 'Бот') + ' (' + _diffStars(bot.difficulty) + ')' });
         botAgents.push({ key: 'bot_' + bot.id, team: engineTeam, botTag: 'bot_' + bot.id, difficulty: bot.difficulty || 'normal' });
         if (sitesByTeam[engineTeam] == null) sitesByTeam[engineTeam] = sites[bsite];
       }
@@ -356,6 +356,7 @@ function enemyExtraSites() {
   ensureLaunchFromWindow();
   return Array.isArray(state.enemyExtraSites) ? state.enemyExtraSites : [];
 }  const _diffLabel = { easy: 'легкий', normal: 'нормальний', hard: 'важкий' };
+  const _diffStars = d => { const n = (typeof d === 'number' && d >= 1 && d <= 5) ? d : ({ easy: 1, normal: 3, hard: 5 }[d] ?? 3); return '\u2605'.repeat(n); };
   function localName() {
     try { return (window.localStorage.getItem('generals-player-name-v1') || '').trim().slice(0, 24); } catch { return ''; }
   }
@@ -376,12 +377,21 @@ function enemyExtraSites() {
 }
 function aiAgents() {
   ensureLaunchFromWindow();
-  const maxFor = d => (d === 'easy' ? 7 : d === 'hard' ? 13 : 10);
-  const scaleFor = d => (d === 'easy' ? 0.72 : d === 'hard' ? 1.4 : 1);
+  // Star difficulty (1..5): higher stars = bigger tank cap, faster tempo and
+  // more tactic-switching layers of the _v AI (В1 time phases, В3 random
+  // rotation, В2 balance reaction, В4 counter-play, В5 objective queue).
+  // Legacy strings map to stars: easy=1★, normal=3★, hard=5★.
+  const starsOf = d => (typeof d === 'number' && d >= 1 && d <= 5) ? d
+    : ({ easy: 1, normal: 3, hard: 5 }[d] ?? 3);
+  const maxFor = s => [0, 7, 9, 10, 12, 15][s] ?? 10;
+  const scaleFor = s => [0, 0.72, 0.85, 1, 1.2, 1.4][s] ?? 1;
   const decorate = list => {
     const perTeam = {};
     for (const a of list) perTeam[a.team] = (perTeam[a.team] || 0) + 1;
-    return list.map(a => ({ ...a, maxTanks: maxFor(a.difficulty) + (perTeam[a.team] - 1) * 4, scale: scaleFor(a.difficulty) }));
+    return list.map(a => {
+      const s = starsOf(a.difficulty);
+      return { ...a, maxTanks: maxFor(s) + (perTeam[a.team] - 1) * 4, scale: scaleFor(s), layers: s, stars: s };
+    });
   };
   if (state.mode && Array.isArray(state.botAgents) && state.botAgents.length) return decorate(state.botAgents);
   return decorate([{ key: 'enemy', team: 'enemy', botTag: null, difficulty: 'normal' }]);
