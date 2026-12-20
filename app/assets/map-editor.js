@@ -28,6 +28,7 @@
     { id: 'gas', label: 'ГАЗ', icon: '⛽', mode: 'click' },
     { id: 'mine', label: 'КОПАЛЬНЯ', icon: '⛏', mode: 'click' },
     { id: 'bridge', label: 'МІСТ', icon: '🌉', mode: 'drag' },
+    { id: 'spawn', label: 'СТАРТ ГРАВЦЯ', icon: '🚩', mode: 'click' },
   ];
   const TEXTURES = [
     { id: 'grass', label: 'ТРАВА', icon: '🌿' },
@@ -48,7 +49,7 @@
   let brush = 34;
   let eraser = 44;
   let canvas = null, ctx = null, overlay = null, statusEl = null, listEl = null, nameEl = null;
-  let drawing = false, lastPt = null, cursorPt = null, raf = 0;
+  let drawing = false, lastPt = null, cursorPt = null, raf = 0, activeSpawnIndex = -1;
   let onChange = null;
   let playHandler = null;
 
@@ -70,6 +71,7 @@
       rocks: scaleList(d.rocks, k, ['r']),
       paint: scaleList(d.paint, k, ['r']),
       resources: scaleList(d.resources, k, []),
+      ...(Array.isArray(d.spawns) ? { spawns: scaleList(d.spawns, k, []) } : {}),
     });
   }
   function seedDoc(k) {
@@ -84,6 +86,7 @@
       rocks: mk(DEFAULT_MAP.rocks),
       paint: [],
       resources: [],
+      spawns: [],
     };
   }
   function baseSites(size) {
@@ -105,6 +108,10 @@
       size: clamp(Number(d.size) || BASE_SIZE, BASE_SIZE * 0.9, BASE_SIZE * 1.8),
       hills: [], lakes: [], forests: [], rocks: [], paint: [], resources: [],
     };
+    if (Array.isArray(d.spawns)) {
+      const lim = out.size / 2 - 30;
+      out.spawns = d.spawns.slice(0, 3).map(s => ({ x: clamp(Number(s && s.x) || 0, -lim, lim), z: clamp(Number(s && s.z) || 0, -lim, lim) }));
+    }
     const num = (v, f) => (typeof v === 'number' && isFinite(v) ? v : f);
     for (const h of (Array.isArray(d.hills) ? d.hills : []).slice(0, 400)) out.hills.push({ x: num(h.x, 0), z: num(h.z, 0), h: clamp(num(h.h, 12), -40, 60), r: clamp(num(h.r, 40), 4, 260), ex: clamp(num(h.ex, 1), 0.3, 3), ez: clamp(num(h.ez, 1), 0.3, 3) });
     for (const l of (Array.isArray(d.lakes) ? d.lakes : []).slice(0, 600)) out.lakes.push({ x: num(l.x, 0), z: num(l.z, 0), r: clamp(num(l.r, 20), 3, 240), d: clamp(num(l.d, 12), 0.5, 40) });
@@ -343,6 +350,7 @@
     doc.rocks = doc.rocks.filter(keep);
     doc.paint = doc.paint.filter((o) => Math.hypot(o.x - x, o.z - z) > eraser * 0.85 + (o.r || 0) * 0.45);
     doc.resources = doc.resources.filter((o) => Math.hypot(o.x - x, o.z - z) > Math.max(16, eraser * 0.7));
+    if (Array.isArray(doc.spawns)) doc.spawns = doc.spawns.filter(o => Math.hypot(o.x - x, o.z - z) > Math.max(18, eraser * 0.55));
   }
   function stamp(x, z) {
     const lim = doc.size / 2 - 6;
@@ -374,6 +382,18 @@
     doc.resources = doc.resources.filter((o) => Math.hypot(o.x - x, o.z - z) > 14);
     doc.resources.push({ t, x, z });
     cap(doc.resources, 30);
+    markDirty();
+  }
+  function setSpawnAt(x, z, create = false) {
+    const lim = doc.size / 2 - 30;
+    const point = { x: clamp(x, -lim, lim), z: clamp(z, -lim, lim) };
+    if (!Array.isArray(doc.spawns)) doc.spawns = [];
+    if (create && doc.spawns.length < 3) {
+      doc.spawns.push(point);
+      activeSpawnIndex = doc.spawns.length - 1;
+    } else if (activeSpawnIndex >= 0 && doc.spawns[activeSpawnIndex]) {
+      doc.spawns[activeSpawnIndex] = point;
+    }
     markDirty();
   }
 
@@ -447,10 +467,15 @@
       const [x, y] = toPx(rk.x, rk.z);
       c.beginPath(); c.arc(x, y, Math.max(1, pxLen(rk.r * 1.4)), 0, Math.PI * 2); c.fill();
     }
-    c.setLineDash([5, 5]); c.lineWidth = 1.4; c.strokeStyle = 'rgba(255,214,120,.85)';
-    for (const s of baseSites(doc.size)) {
-      const [x, y] = toPx(s.x, s.z);
+    const defaults = baseSites(doc.size), customSpawns = Array.isArray(doc.spawns) ? doc.spawns : [];
+    const startSites = [0, 1, 2].map(i => customSpawns[i] || defaults[i]);
+    for (let i = 0; i < startSites.length; i++) {
+      const s = startSites[i], [x, y] = toPx(s.x, s.z), isCustom = !!customSpawns[i];
+      c.setLineDash(isCustom ? [] : [5, 5]); c.lineWidth = 1.4; c.strokeStyle = isCustom ? '#ffe07a' : 'rgba(255,214,120,.65)';
       c.beginPath(); c.arc(x, y, Math.max(10, pxLen(46)), 0, Math.PI * 2); c.stroke();
+      c.fillStyle = 'rgba(10,20,12,.82)'; c.beginPath(); c.arc(x, y, 11, 0, Math.PI * 2); c.fill();
+      c.strokeStyle = isCustom ? '#ffe07a' : 'rgba(255,214,120,.65)'; c.lineWidth = 2; c.beginPath(); c.arc(x, y, 11, 0, Math.PI * 2); c.stroke();
+      c.fillStyle = '#fff'; c.font = 'bold 12px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(String(i + 1), x, y);
     }
     c.setLineDash([]);
     c.textAlign = 'center'; c.textBaseline = 'middle';
@@ -489,7 +514,7 @@
   function updateCounters() {
     if (!statusEl || !doc) return;
     statusEl.innerHTML = 'Пагорби <b>' + doc.hills.length + '</b> · Вода <b>' + doc.lakes.length + '</b> · Ліс <b>' + doc.forests.length
-      + '</b> · Текстури <b>' + doc.paint.length + '</b> · Ресурси <b>' + doc.resources.length + '</b>';
+      + '</b> · Текстури <b>' + doc.paint.length + '</b> · Ресурси <b>' + doc.resources.length + '</b> · Стартові місця <b>' + ((doc.spawns && doc.spawns.length) || 0) + '</b>';
   }
   /* мініатюра для списку карт і для показу в кімнаті */
   function snapThumb() {
@@ -512,6 +537,23 @@
     return { px, py, x: (px / CW - 0.5) * doc.size, z: (py / CW - 0.5) * doc.size };
   }
   function strokeTo(p, from) {
+    if (tool === 'spawn') {
+      if (!from) {
+        const spawns = Array.isArray(doc.spawns) ? doc.spawns : (doc.spawns = []);
+        let nearest = -1, distance = Infinity;
+        for (let i = 0; i < spawns.length; i++) {
+          const d = Math.hypot(spawns[i].x - p.x, spawns[i].z - p.z);
+          if (d < distance) { distance = d; nearest = i; }
+        }
+        activeSpawnIndex = nearest >= 0 && distance < doc.size * 0.055 ? nearest : -1;
+        if (activeSpawnIndex < 0) {
+          if (spawns.length < 3) activeSpawnIndex = spawns.length;
+          else activeSpawnIndex = nearest;
+        }
+        setSpawnAt(p.x, p.z, activeSpawnIndex === spawns.length);
+      } else if (activeSpawnIndex >= 0) setSpawnAt(p.x, p.z);
+      return;
+    }
     const meta = TOOLS.find(t => t.id === tool) || TEXTURES.find(t => t.id === tool);
     if (meta && meta.mode === 'click') { placeResource(p.x, p.z); return; }
     if (!from) { stamp(p.x, p.z); return; }
@@ -539,7 +581,7 @@
   }
   function onUp(e) {
     if (!drawing) return;
-    drawing = false; lastPt = null;
+    drawing = false; lastPt = null; activeSpawnIndex = -1;
     if (e && e.pointerId != null && canvas.releasePointerCapture) { try { canvas.releasePointerCapture(e.pointerId); } catch {} }
     scheduleRender();
   }
@@ -655,7 +697,7 @@
             <div class="me-card">
               <h4>ЩО НА КАРТІ</h4>
               <div class="me-status" data-me="counters"></div>
-              <p class="me-note" style="margin-top:6px">Три жовті кільця — бази. Вони не зсуваються, але ґрунт навколо вирівнюється сам.</p>
+              <p class="me-note" style="margin-top:6px">Обери 🚩 СТАРТ ГРАВЦЯ й постав до трьох місць появи. Клік біля мітки або перетягування пересуває її; якщо міток немає, гра використовує стандартні місця.</p>
             </div>
           </div>
         </div>
@@ -820,6 +862,7 @@
       lake: 'Тягни — озеро розширюється.', forest: 'Тягни — садиба лісу вздовж лінії.',
       oil: 'Клік — нафтова свердловина (економіка).', gas: 'Клік — газова станція.',
       mine: 'Клік — копальня.', bridge: 'Тягни — міст через воду.',
+      spawn: 'Клікни, щоб поставити стартове місце; до трьох місць. Перетягни мітку або клацни поруч, щоб пересунути її.',
       grass: 'Тягни — трава.', soil: 'Тягни — ґрунт.', sand: 'Тягни — пісок.',
       erase: 'Тягни — стирає все під гумкою (рельєф, воду, ліс, текстури, ресурси).',
     };

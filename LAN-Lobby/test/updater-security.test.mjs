@@ -1,0 +1,117 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const { applyUpdateFromUrl, isOfficialRepositoryUrl } = require('../../electron/updater.cjs');
+const { BASE_PORT, getPortCandidates, savePort } = require('../../electron/server-port.cjs');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+test('only official Generals-Drone-War GitHub URLs qualify as update sources', () => {
+  const accepted = [
+    'https://github.com/maliszahar/Generals-Drone-War/archive/refs/heads/main.zip',
+    'https://codeload.github.com/maliszahar/Generals-Drone-War/zip/refs/heads/main',
+    'https://raw.githubusercontent.com/maliszahar/Generals-Drone-War/main/version.json',
+  ];
+  const rejected = [
+    'http://github.com/maliszahar/Generals-Drone-War/archive/main.zip',
+    'https://github.com/attacker/Generals-Drone-War/archive/main.zip',
+    'https://github.com/maliszahar/another-repo/archive/main.zip',
+    'https://github.com/maliszahar/Generals-Drone-War/archive/refs/heads/untrusted.zip',
+    'https://raw.githubusercontent.com/maliszahar/Generals-Drone-War/arena/branch/payload.zip',
+    'https://example.com/maliszahar/Generals-Drone-War.zip',
+    'file:///etc/passwd',
+  ];
+  for (const url of accepted) assert.equal(isOfficialRepositoryUrl(new URL(url)), true, url);
+  for (const url of rejected) assert.equal(isOfficialRepositoryUrl(new URL(url)), false, url);
+});
+
+test('bot mode uses the selected editor map instead of stale LAN map data', () => {
+  const bundle = fs.readFileSync(path.join(import.meta.dirname, '../../app/assets/index-GQjWxLJN.js'), 'utf8');
+  const start = bundle.indexOf('function customMapDoc(){');
+  const end = bundle.indexOf('function applyCustomMapDoc(){', start);
+  assert.ok(start >= 0 && end > start, 'custom-map loader exists in game bundle');
+  const custom = { v: 1, hills: [{ x: 10, z: 20 }] };
+  const network = { v: 1, hills: [{ x: 300, z: 400 }] };
+  const localStorage = new Map([
+    ['generals-custom-map-v1', JSON.stringify(custom)],
+    ['generals-match-map-v1', JSON.stringify(network)],
+  ]);
+  const makeLoader = mode => vm.runInNewContext(
+    `${bundle.slice(start, end)}; customMapDoc()`,
+    {
+      localStorage: { getItem: key => localStorage.get(key) ?? null },
+      sessionStorage: { getItem: key => key === 'steppe-map-mode' ? mode : null },
+    },
+  );
+  assert.equal(makeLoader('bots').hills[0].x, 10);
+  assert.equal(makeLoader('online').hills[0].x, 300);
+});
+
+test('map editor preserves and bounds custom player spawn points', () => {
+  const editor = fs.readFileSync(path.join(import.meta.dirname, '../../app/assets/map-editor.js'), 'utf8');
+  const start = editor.indexOf('function validate(d) {');
+  const end = editor.indexOf('/* ---------- бібліотека карт ---------- */', start);
+  assert.ok(start >= 0 && end > start, 'map document validator exists');
+  const baseSize = 160 * Math.sqrt(14);
+  const doc = { v: 1, players: 3, size: baseSize, hills: [], spawns: [{ x: 25, z: -31 }, { x: 9999, z: -9999 }] };
+  const result = vm.runInNewContext(`${editor.slice(start, end)}; validate(input)`, {
+    input: doc, BASE_SIZE: baseSize, PLAYER_SIZES: [{ p: 2, k: 1 }, { p: 3, k: 1.12 }],
+    clamp: (x, low, high) => Math.max(low, Math.min(high, x)),
+  });
+  const spawns = JSON.parse(JSON.stringify(result.spawns));
+  assert.equal(spawns.length, 2);
+  assert.deepEqual(spawns[0], { x: 25, z: -31 });
+  assert.ok(Math.abs(spawns[1].x) < baseSize / 2);
+  assert.ok(Math.abs(spawns[1].z) < baseSize / 2);
+});
+
+test('engine places the three base sites at custom map spawn coordinates', () => {
+  const bundle = fs.readFileSync(path.join(import.meta.dirname, '../../app/assets/index-GQjWxLJN.js'), 'utf8');
+  const start = bundle.indexOf('function customMapDoc(){');
+  const end = bundle.indexOf('function an(', start);
+  assert.ok(start >= 0 && end > start, 'custom-map apply functions exist in game bundle');
+  const doc = {
+    v: 1, players: 3, size: 160 * Math.sqrt(14), hills: [], lakes: [], forests: [], rocks: [], paint: [], resources: [],
+    spawns: [{ x: 36, z: -48 }, { x: 64, z: 20 }, { x: -70, z: 30 }],
+  };
+  const storage = new Map([['generals-custom-map-v1', JSON.stringify(doc)]]);
+  const baseRadius = 147 * Math.sqrt(2);
+  const state = {
+    localStorage: { getItem: key => storage.get(key) ?? null },
+    sessionStorage: { getItem: () => null },
+    window: {},
+    jt: 160 * Math.sqrt(14), ht: 160 * Math.sqrt(14) / 2, baseRadius,
+    da: { x: 0, z: -baseRadius }, ci: { x: baseRadius * Math.sqrt(3) / 2, z: baseRadius / 2 },
+    thirdBaseSite: { x: -baseRadius * Math.sqrt(3) / 2, z: baseRadius / 2 },
+    mapBaseSites: [], mapGeo: {}, Kx: [],
+  };
+  const result = vm.runInNewContext(`${bundle.slice(start, end)}; applyCustomMapDoc(); applyMapRoadScale(); ({ sites: [da, ci, thirdBaseSite], info: window.__steppeMapInfo, roadCount: Kx.length })`, state);
+  assert.deepEqual(Array.from(result.sites, p => [p.x, p.z]), doc.spawns.map(p => [p.x, p.z]));
+  assert.equal(typeof result.info.hash, 'string'); // hash is a compact checksum, not the document object
+  assert.equal(result.info.players, 3);
+  assert.equal(result.roadCount, 6, 'custom roads are regenerated between custom starts and map center');
+});
+
+test('embedded game server reuses a stable port across launches', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gdw-port-test-'));
+  try {
+    const first = getPortCandidates(dir);
+    assert.equal(first[0], BASE_PORT);
+    savePort(dir, first[0]);
+    const nextLaunch = getPortCandidates(dir);
+    assert.equal(nextLaunch[0], first[0]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('self-update rejects untrusted URLs before attempting network access', async () => {
+  await assert.rejects(
+    applyUpdateFromUrl('https://example.com/evil.zip', process.cwd()),
+    /офіційного репозиторію/i,
+  );
+});
