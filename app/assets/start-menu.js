@@ -453,27 +453,56 @@
       const ed = window.SteppeMapEditor;
       const a = ed && ed.active && ed.active();
       if (!a) return null;
-      return { name: String(a.name || 'Карта').slice(0, 40), players: a.players || 2, size: a.size || 0, hash: a.hash || '', thumb: typeof a.thumb === 'string' ? a.thumb.slice(0, 88000) : '' };
+      return { name: String(a.name || 'Карта').slice(0, 40), players: a.players || 2, size: a.size || 0, hash: a.hash || '', thumb: typeof a.thumb === 'string' ? a.thumb.slice(0, 88000) : '', spawns: Array.isArray(a.doc && a.doc.spawns) ? a.doc.spawns.slice(0, 3).map(p => ({ x: p.x, z: p.z })) : [] };
     } catch { return null; }
   }
   function sendHostMapMeta(socket) {
     if (!socket || socket.readyState !== 1) return;
     try { socket.send(JSON.stringify({ type: 'configure', mapMeta: activeMapMetaPayload() })); } catch {}
   }
+  function mapPreviewSites(meta) {
+    const size = Math.max(1, Number(meta && meta.size) || 160 * Math.sqrt(14));
+    const radius = 147 * Math.sqrt(2) * size / (160 * Math.sqrt(14));
+    const sites = [{ x: 0, z: -radius }, { x: radius * Math.sqrt(3) / 2, z: radius / 2 }, { x: -radius * Math.sqrt(3) / 2, z: radius / 2 }];
+    const custom = meta && Array.isArray(meta.spawns) ? meta.spawns.slice(0, 3) : [];
+    custom.forEach((point, index) => { if (Number.isFinite(point.x) && Number.isFinite(point.z)) sites[index] = point; });
+    return sites.map((site, index) => ({
+      position: index + 1,
+      left: `${Math.max(9, Math.min(91, (site.x / size + .5) * 100))}%`,
+      top: `${Math.max(9, Math.min(91, (site.z / size + .5) * 100))}%`,
+    }));
+  }
   function updateLobbyMap(map) {
     let meta = map && map.name ? map : null;
     const iHost = vsBots || !!(lastRoom && lastRoom.host === myPlayerId);
-    if (!meta && iHost) { try { meta = activeMapMetaPayload(); } catch {} }
+    if (iHost) { try { meta = activeMapMetaPayload() || meta; } catch {} }
     const label = meta && meta.name ? String(meta.name) : 'Три рубежі (стандартна)';
     const nameEl = panel.querySelector('#lan-map-name');
     if (nameEl) nameEl.textContent = 'КАРТА · ' + label.toUpperCase();
     const previewName = panel.querySelector('#lan-map-preview-name');
     if (previewName) previewName.textContent = label + ' ▾';
     const thumbEl = panel.querySelector('#lan-map-thumb');
+    const board = panel.querySelector('.lan-map-board');
+    const hasThumb = meta && typeof meta.thumb === 'string' && meta.thumb.startsWith('data:image');
     if (thumbEl) {
-      if (meta && typeof meta.thumb === 'string' && meta.thumb.startsWith('data:image')) { thumbEl.src = meta.thumb; thumbEl.hidden = false; }
+      if (hasThumb) { thumbEl.src = meta.thumb; thumbEl.hidden = !!board; }
       else { thumbEl.hidden = true; thumbEl.removeAttribute('src'); }
     }
+    if (!board) return;
+    board.style.backgroundImage = hasThumb ? `url("${meta.thumb}")` : '';
+    board.style.backgroundSize = hasThumb ? 'cover' : '';
+    const customSpawns = meta && Array.isArray(meta.spawns) ? meta.spawns : [];
+    if (!customSpawns.length) {
+      board.querySelectorAll('[data-position]').forEach(button => { button.style.left = ''; button.style.top = ''; });
+      return;
+    }
+    const sites = mapPreviewSites(meta);
+    board.querySelectorAll('[data-position]').forEach(button => {
+      const site = sites[Number(button.dataset.position) - 1];
+      if (!site) return;
+      button.style.left = site.left;
+      button.style.top = site.top;
+    });
   }
   function handleHostMapRequest(message) {
     if (!lobbySocket || lobbySocket.readyState !== 1) return;

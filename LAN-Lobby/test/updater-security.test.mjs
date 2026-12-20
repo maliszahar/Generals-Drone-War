@@ -51,6 +51,21 @@ test('bot mode uses the selected editor map instead of stale LAN map data', () =
   assert.equal(makeLoader('online').hills[0].x, 300);
 });
 
+test('lobby map preview places seats at the custom spawn points', () => {
+  const menu = fs.readFileSync(path.join(import.meta.dirname, '../../app/assets/start-menu.js'), 'utf8');
+  const start = menu.indexOf('function mapPreviewSites(meta) {');
+  const end = menu.indexOf('function updateLobbyMap(map) {', start);
+  assert.ok(start >= 0 && end > start, 'custom map preview coordinate helper exists');
+  const result = vm.runInNewContext(`${menu.slice(start, end)}; mapPreviewSites(meta)`, {
+    meta: { size: 400, spawns: [{ x: -100, z: 50 }, { x: 60, z: -120 }, { x: 0, z: 0 }] },
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(result)), [
+    { position: 1, left: '25%', top: '62.5%' },
+    { position: 2, left: '65%', top: '20%' },
+    { position: 3, left: '50%', top: '50%' },
+  ]);
+});
+
 test('map editor preserves and bounds custom player spawn points', () => {
   const editor = fs.readFileSync(path.join(import.meta.dirname, '../../app/assets/map-editor.js'), 'utf8');
   const start = editor.indexOf('function validate(d) {');

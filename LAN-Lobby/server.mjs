@@ -839,13 +839,15 @@ code{background:#172420;padding:1px 5px;border-radius:4px}li{margin:4px 0}a{colo
           if (msg.mapMeta === null) { room.mapMeta = null; }
           else {
             const m = msg.mapMeta;
+            const validSpawns = m && (m.spawns === undefined || (Array.isArray(m.spawns) && m.spawns.length <= 3 && m.spawns.every(p => p && typeof p === 'object' && Number.isFinite(p.x) && Number.isFinite(p.z) && Math.abs(p.x) <= 10000 && Math.abs(p.z) <= 10000)));
             const okMeta = m && typeof m === 'object'
               && typeof m.name === 'string' && [...m.name].length >= 1 && [...m.name].length <= 40
               && (!m.thumb || (typeof m.thumb === 'string' && m.thumb.length <= 90000))
               && (!m.hash || (typeof m.hash === 'string' && m.hash.length <= 32))
-              && (!m.players || (Number.isInteger(m.players) && m.players >= 2 && m.players <= 6));
+              && (!m.players || (Number.isInteger(m.players) && m.players >= 2 && m.players <= 6))
+              && validSpawns;
             if (!okMeta) { error(ws, 'BAD_MAP_META', 'Невірні дані карти.'); return; }
-            room.mapMeta = { name: m.name, players: m.players || 2, size: Number(m.size) || 0, hash: m.hash || '', thumb: m.thumb || '' };
+            room.mapMeta = { name: m.name, players: m.players || 2, size: Number(m.size) || 0, hash: m.hash || '', thumb: m.thumb || '', spawns: Array.isArray(m.spawns) ? m.spawns.map(p => ({ x: p.x, z: p.z })) : [] };
           }
           clearReady(room);
           publish(room); schedulePersist(); return;
