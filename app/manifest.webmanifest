@@ -1,0 +1,10 @@
+{
+  "name": "Generals 3D RTS — Степовий Рубіж",
+  "short_name": "Generals 3D",
+  "description": "3D RTS у стилі Command & Conquer: Generals зі штабом Верховної Ради та танками ЗСУ MM-14",
+  "start_url": "./index.html",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#0d1316",
+  "theme_color": "#0057b7"
+}

@@ -1,0 +1,17 @@
+{
+  "name": "steppe-frontier-online-lobby",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "LAN lobby and host-authoritative battle relay for Generals 3D RTS",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

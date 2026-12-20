@@ -1,0 +1,49 @@
+/* Four production cards: retain readable targets on narrow screens. */
+@media (max-width: 679px) {
+  #prod-mode-tank .crane-cards-row.four-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+/* A single compact row keeps all four crane cards on screen at short heights. */
+#prod-mode-crane .crane-cards-row.four-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 679px), (max-height: 450px) {
+  #prod-mode-crane .crane-cards-row { gap: 3px; }
+  #prod-mode-crane .bldg-card { padding: 3px 2px; gap: 2px; }
+  #prod-mode-crane .bldg-thumb { height: 35px; }
+  #prod-mode-crane .bldg-card-name { font-size: 9px; }
+  #prod-mode-crane .bldg-card-cost, #prod-mode-crane .bldg-card-mini { font-size: 8px; }
+}
+/* Funds and the small information control remain visible without a selection. */
+body.hide-all-hud .top-right-bar:not(.hidden) { display: flex !important; }
+.info-wrap { position: relative; }
+.info-toggle { width: 32px; height: 32px; border: 1px solid rgba(255,215,0,.55); border-radius: 50%; background: #121d20ed; color: #f5d887; font: 700 18px Georgia, serif; cursor: pointer; }
+.info-toggle:hover, .info-toggle[aria-expanded="true"] { background: #384637; border-color: #ffe29a; }
+.info-panel[hidden] { display: none !important; }
+.info-panel { position: absolute; top: calc(100% + 8px); right: 0; width: min(310px, calc(100vw - 24px)); max-height: min(72vh, 460px); overflow: auto; padding: 15px; border: 1px solid rgba(211,192,123,.65); border-radius: 6px; background: #101a1bf5; color: #e7eee6; box-shadow: 0 12px 32px #0009; }
+.info-panel strong { font-size: 11px; letter-spacing: .12em; color: #e6cc83; }
+.info-panel h3 { margin: 12px 0 4px; color: #dfca94; font-size: 12px; }
+.info-panel p { margin: 4px 0; font-size: 12px; line-height: 1.5; }
+.info-panel .info-summary { color: #aebdb0; font-size: 11px; }
+.info-controls { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.info-panel .fps-pill { font-size: 11px; }
+@media (max-height: 450px) { .info-panel { max-height: calc(100vh - 65px); padding: 10px; } .info-panel h3 { margin-top: 7px; } }
+
+.voice-setting { display:flex; gap:8px; align-items:center; margin-top:8px; font-size:12px; color:#e7eee6; }
+
+.army-stance { position:fixed; left:58px; top:10px; z-index:31; display:flex; gap:4px; }
+.army-stance button { background:#101b1ced; border:1px solid #8ca57e; border-radius:5px; color:#e9f3e6; font-size:12px; font-weight:bold; padding:7px 9px; cursor:pointer; }
+.army-stance button.active { background:#425e37; border-color:#f3d27c; color:#fff4c4; }
+@media(max-width:680px){ .army-stance{left:52px;top:8px}.army-stance button{font-size:11px;padding:6px 7px} }
+
+.army-stance button { min-width:36px; min-height:33px; font-size:16px; padding:4px 7px; }
+.army-stance button:disabled { opacity:.4; cursor:not-allowed; }
+.tactical-banner[hidden] { display:none!important; }
+.tactical-banner { position:fixed; top:50px; left:10px; z-index:38; display:flex; gap:8px; align-items:center; max-width:calc(100vw - 20px); padding:7px 9px; border:1px solid #84b87f; border-radius:5px; background:#101b1cf5; color:#effbe9; font-size:12px; }
+.tactical-banner button { border:1px solid #a4c996; border-radius:4px; background:#324b36; color:white; padding:6px; cursor:pointer; }
+.tactical-banner button:disabled { opacity:.4; }
+
+/* Bank upgrade button (selected own bank) and floating unit upgrade button. */
+#btn-bank-upgrade { width:100%; background:linear-gradient(135deg,#1f6b3d9c,#134327c7); border-color:#7fe0a1a6; color:#eafff1; }
+#btn-bank-upgrade:hover:not(:disabled) { background:linear-gradient(135deg,#2b8b51c4,#185a34e0); border-color:#c7ffd9; }
+.unit-upgrade-btn { position:fixed; left:0; top:0; transform:translate(-50%,-100%); z-index:36; white-space:nowrap; padding:8px 12px; font-size:12px; font-weight:800; border-color:#ffd700; background:linear-gradient(135deg,#c49212c7,#805c08e0); color:#fff9d8; box-shadow:0 6px 18px #00000080; }
+.unit-upgrade-btn:hover:not(:disabled) { background:linear-gradient(135deg,#e6ae22,#9c720c); color:#111; border-color:#fff2b3; }
+.unit-upgrade-btn:disabled { opacity:.55; cursor:not-allowed; }
+#prod-mode-crane .crane-cards-row.five-cards{grid-template-columns:repeat(5,minmax(0,1fr))}
