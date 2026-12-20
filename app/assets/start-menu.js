@@ -371,7 +371,7 @@
     if (!ed) return;
     let before = null;
     try { before = ed.active(); } catch {}
-    const ok = id ? (ed.setActive ? ed.setActive(id) : false) : (ed.clear ? true : false);
+    const ok = id ? (ed.setActive ? ed.setActive(id) : false) : (ed.clear ? (ed.clear(), true) : false);
     let after = null;
     try { after = ed.active(); } catch {}
     refreshMapStatus();
