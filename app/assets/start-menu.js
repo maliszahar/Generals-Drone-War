@@ -6,7 +6,7 @@
   const panel = root.querySelector('.sm-panel');
   let sound = true, voices = true, alert = true;
   let autoUpdate = (() => { try { return localStorage.getItem('generals-auto-update-v1') !== 'false'; } catch { return true; } })();
-  const GAME_VERSION = '1.1.61';
+  const GAME_VERSION = '1.1.62';
   // Bot cap follows the map (the lobby is the source of truth via room.maxBots).
   // «Три рубежі» (3 місця): 1 гравець + до 2 ботів, кожен з власною базою.
   // Карта на 6 гравців дозволить до 5 ботів.
@@ -267,7 +267,10 @@
       sessionStorage.setItem('steppe-resume-bots-after-map-reload', '1');
       sessionStorage.removeItem('steppe-map-restart-at');
     } catch {}
-    try { localStorage.setItem('generals-bots-map-priority', '1'); } catch {}
+    try {
+      localStorage.setItem('generals-bots-map-priority', '1');
+      localStorage.removeItem('generals-network-map-priority');
+    } catch {}
   }
   function startMapPreview() {
     if (!ready || !lastRoom) return;
@@ -534,6 +537,7 @@
     try { cur = ed.active && ed.active(); } catch {}
     if (cur && cur.hash === map.hash) { if (statusEl) statusEl.textContent = 'Карта власника збігається з вашою — завантаження не потрібне.'; return; }
     if (ed.useNetMap(map.doc, map.name)) {
+      try { localStorage.setItem('generals-network-map-priority', '1'); } catch {}
       try { sessionStorage.setItem('steppe-map-sync', '1'); } catch {}
       if (statusEl) statusEl.textContent = 'Карту власника «' + (map.name || 'Карта') + '» завантажено. Перезавантажуємо гру, щоб застосувати…';
       setTimeout(() => { try { location.reload(); } catch {} }, 1400);
@@ -736,6 +740,7 @@
           // Ensure the engine sees the exact selected editor document before it
           // creates the match; stale room maps must never win over this map.
           if (ed && ed.clearNet) ed.clearNet();
+          localStorage.removeItem('generals-network-map-priority');
           if (ed && ed.KEY) {
             if (doc) localStorage.setItem(ed.KEY, JSON.stringify(doc));
             else localStorage.removeItem(ed.KEY);

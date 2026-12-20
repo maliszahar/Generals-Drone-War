@@ -29,26 +29,31 @@ test('only official Generals-Drone-War GitHub URLs qualify as update sources', (
   for (const url of rejected) assert.equal(isOfficialRepositoryUrl(new URL(url)), false, url);
 });
 
-test('bot mode uses the selected editor map instead of stale LAN map data', () => {
+test('custom map is universal by default; only an explicit LAN map sync overrides it', () => {
   const bundle = fs.readFileSync(path.join(import.meta.dirname, '../../app/assets/index-GQjWxLJN.js'), 'utf8');
   const start = bundle.indexOf('function customMapDoc(){');
   const end = bundle.indexOf('function applyCustomMapDoc(){', start);
   assert.ok(start >= 0 && end > start, 'custom-map loader exists in game bundle');
   const custom = { v: 1, hills: [{ x: 10, z: 20 }] };
   const network = { v: 1, hills: [{ x: 300, z: 400 }] };
-  const localStorage = new Map([
-    ['generals-custom-map-v1', JSON.stringify(custom)],
-    ['generals-match-map-v1', JSON.stringify(network)],
-  ]);
-  const makeLoader = mode => vm.runInNewContext(
-    `${bundle.slice(start, end)}; customMapDoc()`,
-    {
-      localStorage: { getItem: key => localStorage.get(key) ?? null },
+  const makeLoader = ({ mode = null, networkPriority = false } = {}) => {
+    const storage = new Map([
+      ['generals-custom-map-v1', JSON.stringify(custom)],
+      ['generals-match-map-v1', JSON.stringify(network)],
+      ...(networkPriority ? [['generals-network-map-priority', '1']] : []),
+    ]);
+    const result = vm.runInNewContext(`${bundle.slice(start, end)}; customMapDoc()`, {
+      localStorage: { getItem: key => storage.get(key) ?? null, removeItem: key => storage.delete(key) },
       sessionStorage: { getItem: key => key === 'steppe-map-mode' ? mode : null },
-    },
-  );
-  assert.equal(makeLoader('bots').hills[0].x, 10);
-  assert.equal(makeLoader('online').hills[0].x, 300);
+    });
+    return { result, storage };
+  };
+  assert.equal(makeLoader({ mode: 'bots' }).result.hills[0].x, 10);
+  assert.equal(makeLoader({ mode: 'online' }).result.hills[0].x, 10, 'stale LAN data does not replace the selected map in other modes');
+  const synced = makeLoader({ mode: 'online', networkPriority: true });
+  assert.equal(synced.result.hills[0].x, 300, 'a newly synchronized LAN host map still takes priority');
+  assert.equal(synced.storage.has('generals-network-map-priority'), false, 'LAN priority is consumed once at engine load');
+  assert.equal(makeLoader({ mode: 'online' }).storage.has('generals-network-map-priority'), false);
 });
 
 test('choosing a different map inside the bots lobby forces a priority reload and restores that lobby', () => {
@@ -98,6 +103,19 @@ test('bot launch writes the selected map before checking and resumes after a req
   assert.ok(launch.includes("sessionStorage.setItem('steppe-map-mode', 'bots')"), 'engine is told to prefer the selected map');
   assert.ok(launch.includes("sessionStorage.setItem('steppe-resume-bots-after-map-reload', '1')"), 'a map reload returns to the bots lobby');
   assert.ok(launch.indexOf('localStorage.setItem(ed.KEY, JSON.stringify(doc))') < launch.indexOf('got = (window.__steppeMapInfo'), 'copy happens before checking which map the game loaded');
+});
+
+test('bots matches are labelled as bots instead of LAN in the in-game banner', () => {
+  const client = fs.readFileSync(path.join(import.meta.dirname, '../../app/assets/battle-net-client.js'), 'utf8');
+  const start = client.indexOf('function refreshSessionBanner() {');
+  const end = client.indexOf('function startKeepalive() {', start);
+  assert.ok(start >= 0 && end > start);
+  let shown = null;
+  const state = { fatal: false, ended: false, connected: true, handshaking: false, role: 'host', sessionStartedAt: Date.now(), armyBases: [], botAgents: [] };
+  vm.runInNewContext(`${client.slice(start, end)}; refreshSessionBanner()`, {
+    state, window: { __steppeLastMode: 'bots' }, Date, setBanner: text => { shown = text; },
+  });
+  assert.equal(shown, 'Бій проти ботів');
 });
 
 test('lobby player and bot positions map onto the custom engine sites', () => {

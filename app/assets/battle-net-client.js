@@ -150,17 +150,19 @@ function refreshSessionBanner() {
     return;
   }
   const infoFresh = state.sessionStartedAt && (Date.now() - state.sessionStartedAt < 6000);
+  const botsMatch = typeof window !== 'undefined' && window.__steppeLastMode === 'bots';
   if (state.role === 'host') {
     const teamsNow = new Set((state.armyBases || []).map(b => b.team));
     const alliesNow = (state.botAgents || []).filter(a => a.team === 'player').length;
     setBanner(infoFresh
-      ? (teamsNow.size > 2
+      ? botsMatch ? 'Бій проти ботів'
+      : (teamsNow.size > 2
       ? 'Вільна сутичка · кожен за себе · команд: ' + teamsNow.size
       : alliesNow > 0 ? 'Бій · на вашій стороні союзний бот'
       : state.side1Human ? 'LAN-бій · ви власник симуляції' : 'LAN-бій · ви власник, протилежна сторона — бот')
       : null, { tone: 'info' });
   } else {
-    setBanner(infoFresh ? 'LAN-бій · ваша сторона підключена' : null, { tone: 'info' });
+    setBanner(infoFresh ? (botsMatch ? 'Бій проти ботів' : 'LAN-бій · ваша сторона підключена') : null, { tone: 'info' });
   }
 }
 
