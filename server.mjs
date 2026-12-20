@@ -1,109 +1,100 @@
 import http from 'node:http';
-import https from 'node:https';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execFile } from 'node:child_process';
+import { createRequire } from 'node:module';
 
-const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'app');
+const require = createRequire(import.meta.url);
+const { applyUpdateFromUrl } = require('./electron/updater.cjs');
+const gameRoot = path.dirname(fileURLToPath(import.meta.url));
+const appRoot = path.join(gameRoot, 'app');
 const mime = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
   '.glb': 'model/gltf-binary',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
   '.mp3': 'audio/mpeg',
   '.wav': 'audio/wav',
   '.webmanifest': 'application/manifest+json',
 };
+const MAX_UPDATE_BODY = 4096;
 
-function downloadFile(url, dest) {
-  return new Promise((resolve, reject) => {
-    const proto = url.startsWith('https:') ? https : http;
-    const file = fs.createWriteStream(dest);
-    const onError = (err) => { try { file.close(); fs.unlink(dest, () => {}); } catch {} reject(err); };
-    const req = proto.get(url, (res) => {
-      if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-        try { file.close(); fs.unlink(dest, () => {}); } catch {}
-        const next = new URL(res.headers.location, url).href;
-        return downloadFile(next, dest).then(resolve, reject);
-      }
-      if (!res.statusCode || res.statusCode !== 200) { onError(new Error('download failed: ' + res.statusCode)); return; }
-      res.pipe(file);
-      file.on('finish', () => file.close(() => resolve()));
-    });
-    req.on('error', onError);
-  });
+function isInside(root, candidate) {
+  const relative = path.relative(root, candidate);
+  return relative === '' || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`));
 }
 
-function extractZip(zipPath, destDir) {
-  // Best-effort Windows self-update via built-in Expand-Archive (no extra deps).
-  return new Promise((resolve, reject) => {
-    const ps = `Expand-Archive -Path '${zipPath.replace(/'/g, "''")}' -DestinationPath '${destDir.replace(/'/g, "''")}' -Force`;
-    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { windowsHide: true }, (err, _, stderr) => {
-      if (err) return reject(new Error(stderr || err.message));
-      resolve();
-    });
-  });
+function sendJson(res, status, value) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(value));
 }
 
-function selfUpdate(platform, url) {
-  return new Promise(async (resolve, reject) => {
-    if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return reject(new Error('invalid url'));
-    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'generals-upd-'));
-    const tmpExtract = path.join(tmpRoot, 'extract');
-    const zipPath = path.join(tmpRoot, 'update.zip');
+async function readJsonBody(req, maxBytes) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > maxBytes) throw Object.assign(new Error('Request body too large.'), { statusCode: 413 });
+    chunks.push(chunk);
+  }
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); }
+  catch { throw Object.assign(new Error('Invalid JSON body.'), { statusCode: 400 }); }
+}
+
+const server = http.createServer(async (req, res) => {
+  let pathname;
+  try { pathname = decodeURIComponent(new URL(req.url || '/', 'http://localhost').pathname); }
+  catch { res.writeHead(400); res.end('Bad request'); return; }
+
+  if (req.method === 'POST' && pathname === '/api/self-update') {
     try {
-      await downloadFile(url, zipPath);
-      fs.mkdirSync(tmpExtract, { recursive: true });
-      await extractZip(zipPath, tmpExtract);
-      const entries = fs.readdirSync(tmpExtract);
-      if (!entries.length) throw new Error('empty archive');
-      const srcRoot = path.join(tmpExtract, entries[0]); // e.g. .../extract/Generals-3D-RTS-Windows
-      const gameRoot = path.dirname(dir);                // .../Generals-3D-RTS-Windows
-      fs.cpSync(srcRoot, gameRoot, { recursive: true }); // overlay (overwrites existing files)
-      resolve();
-    } finally {
-      try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+      const body = await readJsonBody(req, MAX_UPDATE_BODY);
+      if (typeof body.url !== 'string') return sendJson(res, 400, { ok: false, error: 'Missing update URL.' });
+      await applyUpdateFromUrl(body.url, gameRoot);
+      return sendJson(res, 200, { ok: true });
+    } catch (error) {
+      const status = error.statusCode || 400;
+      return sendJson(res, status, { ok: false, error: String(error.message || error) });
     }
+  }
+
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.writeHead(405, { Allow: 'GET, HEAD' }); res.end(); return;
+  }
+  const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+  const full = path.resolve(appRoot, rel);
+  if (!isInside(appRoot, full)) { res.writeHead(404); res.end('Not found'); return; }
+
+  let real;
+  try { real = await fs.promises.realpath(full); }
+  catch { res.writeHead(404); res.end('Not found'); return; }
+  if (!isInside(appRoot, real)) { res.writeHead(404); res.end('Not found'); return; }
+  let stat;
+  try { stat = await fs.promises.stat(real); }
+  catch { res.writeHead(404); res.end('Not found'); return; }
+  if (!stat.isFile()) { res.writeHead(404); res.end('Not found'); return; }
+  res.writeHead(200, {
+    'Content-Type': mime[path.extname(real).toLowerCase()] || 'application/octet-stream',
+    'Cache-Control': 'no-store',
+    'Content-Length': stat.size,
   });
-}
-
-const server = http.createServer((req, res) => {
-  const urlPath = (req.url || '/').split('?')[0];
-
-  if (req.method === 'POST' && urlPath === '/api/self-update') {
-    let body = '';
-    req.on('data', (c) => { body += c; if (body.length > 1_000_000) req.destroy(); });
-    req.on('end', () => {
-      (async () => {
-        try {
-          const { platform, url } = JSON.parse(body || '{}');
-          await selfUpdate(platform, url);
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: true }));
-        } catch (e) {
-          res.writeHead(500, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: false, error: String(e && e.message || e) }));
-        }
-      })();
-    });
-    return;
-  }
-
-  const rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
-  const full = path.join(dir, rel);
-  if (!full.startsWith(dir) || !fs.existsSync(full)) {
-    res.writeHead(404);
-    res.end('Not found');
-    return;
-  }
-  const ext = path.extname(full).toLowerCase();
-  res.writeHead(200, { 'Content-Type': mime[ext] || 'application/octet-stream', 'Cache-Control': 'no-store' });
-  fs.createReadStream(full).pipe(res);
+  if (req.method === 'HEAD') return res.end();
+  fs.createReadStream(real).on('error', () => { if (!res.headersSent) res.writeHead(500); res.destroy(); }).pipe(res);
 });
 
+server.on('error', error => console.error('[game-server] server error:', error));
+process.on('uncaughtException', error => {
+  console.error('[game-server] fatal uncaught exception:', error);
+  process.exit(1);
+});
+process.on('unhandledRejection', reason => {
+  console.error('[game-server] fatal unhandled rejection:', reason);
+  process.exit(1);
+});
 server.listen(48512, '127.0.0.1', () => {
   console.log('Generals 3D RTS running at http://127.0.0.1:48512');
 });

@@ -1008,6 +1008,16 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid PORT');
   const stateFile = process.env.LOBBY_STATE_FILE || path.join(path.dirname(fileURLToPath(import.meta.url)), 'lobby-state.json');
   const { server } = createLobbyServer({ persistPath: stateFile });
+  process.on('uncaughtException', error => {
+    console.error('[lobby] fatal uncaught exception:', error);
+    server.close(() => process.exit(1));
+    setTimeout(() => process.exit(1), 2000).unref();
+  });
+  process.on('unhandledRejection', reason => {
+    console.error('[lobby] fatal unhandled rejection:', reason);
+    server.close(() => process.exit(1));
+    setTimeout(() => process.exit(1), 2000).unref();
+  });
   server.listen(port, host, () => {
     console.log(`LAN lobby and host-authoritative battle relay on ${host}:${port}`);
     console.log(`State file: ${stateFile}`);
