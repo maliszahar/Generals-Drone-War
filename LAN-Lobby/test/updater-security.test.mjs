@@ -51,6 +51,19 @@ test('bot mode uses the selected editor map instead of stale LAN map data', () =
   assert.equal(makeLoader('online').hills[0].x, 300);
 });
 
+test('bot launch writes the selected map before checking and resumes after a required reload', () => {
+  const menu = fs.readFileSync(path.join(import.meta.dirname, '../../app/assets/start-menu.js'), 'utf8');
+  const start = menu.indexOf("if (button.dataset.action === 'lan-start'");
+  const end = menu.indexOf("if (button.dataset.action === 'lan-leave'", start);
+  const launch = menu.slice(start, end);
+  assert.ok(start >= 0 && end > start, 'lobby start handler exists');
+  assert.ok(launch.includes('localStorage.setItem(ed.KEY, JSON.stringify(doc))'), 'selected document is explicitly copied to the engine map key');
+  assert.ok(launch.includes('if (ed && ed.clearNet) ed.clearNet()'), 'stale downloaded room map is cleared');
+  assert.ok(launch.includes("sessionStorage.setItem('steppe-map-mode', 'bots')"), 'engine is told to prefer the selected map');
+  assert.ok(launch.includes("sessionStorage.setItem('steppe-resume-bots-after-map-reload', '1')"), 'a map reload returns to the bots lobby');
+  assert.ok(launch.indexOf('localStorage.setItem(ed.KEY, JSON.stringify(doc))') < launch.indexOf('got = (window.__steppeMapInfo'), 'copy happens before checking which map the game loaded');
+});
+
 test('lobby map preview places seats at the custom spawn points', () => {
   const menu = fs.readFileSync(path.join(import.meta.dirname, '../../app/assets/start-menu.js'), 'utf8');
   const start = menu.indexOf('function mapPreviewSites(meta) {');

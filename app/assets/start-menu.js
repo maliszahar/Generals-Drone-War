@@ -6,7 +6,7 @@
   const panel = root.querySelector('.sm-panel');
   let sound = true, voices = true, alert = true;
   let autoUpdate = (() => { try { return localStorage.getItem('generals-auto-update-v1') !== 'false'; } catch { return true; } })();
-  const GAME_VERSION = '1.1.58';
+  const GAME_VERSION = '1.1.59';
   // Bot cap follows the map (the lobby is the source of truth via room.maxBots).
   // «Три рубежі» (3 місця): 1 гравець + до 2 ботів, кожен з власною базою.
   // Карта на 6 гравців дозволить до 5 ботів.
@@ -718,23 +718,32 @@
       let want = 'default', got = 'default', name = 'стандартна', doc = null, ed = null;
       try {
         ed = window.SteppeMapEditor;
-        if (vsBots && ed && ed.NET_KEY && localStorage.getItem(ed.NET_KEY)) {
-          ed.clearNet();
-          sessionStorage.removeItem('steppe-map-restart-at');
-        }
         const a = ed && ed.active ? ed.active() : null;
         want = (a && a.hash) || 'default'; doc = a ? a.doc : null; name = a ? a.name : 'стандартна';
+        if (vsBots) {
+          // Ensure the engine sees the exact selected editor document before it
+          // creates the match; stale room maps must never win over this map.
+          if (ed && ed.clearNet) ed.clearNet();
+          if (ed && ed.KEY) {
+            if (doc) localStorage.setItem(ed.KEY, JSON.stringify(doc));
+            else localStorage.removeItem(ed.KEY);
+            if (name !== 'стандартна') localStorage.setItem('generals-custom-map-name', name);
+            else localStorage.removeItem('generals-custom-map-name');
+          }
+          sessionStorage.setItem('steppe-map-mode', 'bots');
+        }
         got = (window.__steppeMapInfo && window.__steppeMapInfo.hash) || 'default';
       } catch {}
       if (want === got) return true;
       try {
         sessionStorage.setItem('steppe-map-sync', '1');
         sessionStorage.setItem('steppe-map-mode', vsBots ? 'bots' : (lobbyMode === 'internet' ? 'internet' : 'online'));
+        if (vsBots) sessionStorage.setItem('steppe-resume-bots-after-map-reload', '1');
       } catch {}
       const reasonEl = panel.querySelector('#lan-start-reason') || panel.querySelector('#lan-status');
       const res = ed && ed.ensureApplied ? ed.ensureApplied(doc) : 'loop';
-      if (res === 'reloaded') { if (reasonEl) reasonEl.textContent = `Застосовуємо карту «${name}» — гра перезапуститься, кімната відновиться сама.`; return false; }
-      if (reasonEl) reasonEl.textContent = `Карта «${name}» ще не в грі — перезапусти гру кнопкою «ПЕРЕЗАПУСТИТИ ГРУ» в Налаштуваннях.`;
+      if (res === 'reloaded') { if (reasonEl) reasonEl.textContent = `Застосовуємо вибрану карту «${name}» — зараз повернемося до бою з ботами.`; return false; }
+      if (reasonEl) reasonEl.textContent = `Не вдалося застосувати карту «${name}». Натисни «ПЕРЕЗАПУСТИТИ ГРУ» в Налаштуваннях і спробуй ще раз.`;
       return false;
     })()) { panel.querySelector('#lan-status').textContent='Запуск бою…'; const reasonEl=panel.querySelector('#lan-start-reason'); if(reasonEl) reasonEl.textContent='Запуск бою…'; lobbySocket.send(JSON.stringify({type:'start'})); }
     if (button.dataset.action === 'lan-leave' && lobbySocket?.readyState === WebSocket.OPEN) lobbySocket.send(JSON.stringify({type:'leave'}));
