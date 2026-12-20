@@ -1,6 +1,6 @@
 {
   "name": "generals-3d-rts-windows",
-  "version": "1.1.59",
+  "version": "1.1.60",
   "description": "Generals 3D RTS Windows Desktop App (Electron)",
   "main": "electron/main.cjs",
   "scripts": {

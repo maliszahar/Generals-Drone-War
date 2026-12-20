@@ -6,7 +6,7 @@
   const panel = root.querySelector('.sm-panel');
   let sound = true, voices = true, alert = true;
   let autoUpdate = (() => { try { return localStorage.getItem('generals-auto-update-v1') !== 'false'; } catch { return true; } })();
-  const GAME_VERSION = '1.1.59';
+  const GAME_VERSION = '1.1.60';
   // Bot cap follows the map (the lobby is the source of truth via room.maxBots).
   // «Три рубежі» (3 місця): 1 гравець + до 2 ботів, кожен з власною базою.
   // Карта на 6 гравців дозволить до 5 ботів.
@@ -736,6 +736,7 @@
       } catch {}
       if (want === got) return true;
       try {
+        if (vsBots) localStorage.setItem('generals-bots-map-priority', '1');
         sessionStorage.setItem('steppe-map-sync', '1');
         sessionStorage.setItem('steppe-map-mode', vsBots ? 'bots' : (lobbyMode === 'internet' ? 'internet' : 'online'));
         if (vsBots) sessionStorage.setItem('steppe-resume-bots-after-map-reload', '1');

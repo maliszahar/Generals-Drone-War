@@ -51,6 +51,24 @@ test('bot mode uses the selected editor map instead of stale LAN map data', () =
   assert.equal(makeLoader('online').hills[0].x, 300);
 });
 
+test('engine honors a one-shot bot-map priority even if the deferred session flag was cleared', () => {
+  const engine = fs.readFileSync(path.join(import.meta.dirname, '../../app/assets/index-GQjWxLJN.js'), 'utf8');
+  const start = engine.indexOf('function customMapDoc(){');
+  const end = engine.indexOf('function applyCustomMapDoc(){', start);
+  assert.ok(start >= 0 && end > start, 'custom map loader exists');
+  const source = `${engine.slice(start, end)}; customMapDoc()`;
+  const storage = new Map([
+    ['generals-custom-map-v1', JSON.stringify({ v: 1, hills: [{ x: 123 }] })],
+    ['generals-match-map-v1', JSON.stringify({ v: 1, hills: [{ x: 456 }] })],
+    ['generals-bots-map-priority', '1'],
+  ]);
+  const localStorage = { getItem: key => storage.get(key) ?? null, removeItem: key => storage.delete(key) };
+  const sessionStorage = { getItem: () => null };
+  const result = vm.runInNewContext(source, { localStorage, sessionStorage });
+  assert.equal(result.hills[0].x, 123, 'selected custom map wins over stale room map without sessionStorage mode');
+  assert.equal(storage.has('generals-bots-map-priority'), false, 'priority marker is consumed once');
+});
+
 test('bot launch writes the selected map before checking and resumes after a required reload', () => {
   const menu = fs.readFileSync(path.join(import.meta.dirname, '../../app/assets/start-menu.js'), 'utf8');
   const start = menu.indexOf("if (button.dataset.action === 'lan-start'");
