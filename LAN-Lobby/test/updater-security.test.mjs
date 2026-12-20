@@ -51,6 +51,24 @@ test('bot mode uses the selected editor map instead of stale LAN map data', () =
   assert.equal(makeLoader('online').hills[0].x, 300);
 });
 
+test('choosing a different map inside the bots lobby forces a priority reload and restores that lobby', () => {
+  const menu = fs.readFileSync(path.join(import.meta.dirname, '../../app/assets/start-menu.js'), 'utf8');
+  const helperStart = menu.indexOf('function prepareBotsMapReload() {');
+  const helperEnd = menu.indexOf('function startMapPreview() {', helperStart);
+  const pickerStart = menu.indexOf('function chooseMap(id, askReload) {');
+  const pickerEnd = menu.indexOf('function openLobbyMapPicker() {', pickerStart);
+  assert.ok(helperStart >= 0 && helperEnd > helperStart && pickerStart >= 0 && pickerEnd > pickerStart);
+  const values = new Map();
+  const sessionStorage = { setItem: (k, v) => values.set(k, v), removeItem: k => values.delete(k) };
+  const localStorage = { setItem: (k, v) => values.set(k, v), removeItem: k => values.delete(k) };
+  vm.runInNewContext(`${menu.slice(helperStart, helperEnd)}; prepareBotsMapReload()`, { sessionStorage, localStorage });
+  assert.equal(values.get('steppe-map-mode'), 'bots');
+  assert.equal(values.get('steppe-map-sync'), '1');
+  assert.equal(values.get('steppe-resume-bots-after-map-reload'), '1');
+  assert.equal(values.get('generals-bots-map-priority'), '1');
+  assert.ok(menu.slice(pickerStart, pickerEnd).includes('if (vsBots) prepareBotsMapReload()'), 'map picker uses the same safe reload path');
+});
+
 test('engine honors a one-shot bot-map priority even if the deferred session flag was cleared', () => {
   const engine = fs.readFileSync(path.join(import.meta.dirname, '../../app/assets/index-GQjWxLJN.js'), 'utf8');
   const start = engine.indexOf('function customMapDoc(){');
@@ -80,6 +98,31 @@ test('bot launch writes the selected map before checking and resumes after a req
   assert.ok(launch.includes("sessionStorage.setItem('steppe-map-mode', 'bots')"), 'engine is told to prefer the selected map');
   assert.ok(launch.includes("sessionStorage.setItem('steppe-resume-bots-after-map-reload', '1')"), 'a map reload returns to the bots lobby');
   assert.ok(launch.indexOf('localStorage.setItem(ed.KEY, JSON.stringify(doc))') < launch.indexOf('got = (window.__steppeMapInfo'), 'copy happens before checking which map the game loaded');
+});
+
+test('lobby player and bot positions map onto the custom engine sites', () => {
+  const client = fs.readFileSync(path.join(import.meta.dirname, '../../app/assets/battle-net-client.js'), 'utf8');
+  const start = client.indexOf('function ensureLaunchFromWindow() {');
+  const end = client.indexOf('const isHost =', start);
+  assert.ok(start >= 0 && end > start, 'match launch site-mapping function exists');
+  const mapSites = { 1: { x: -80, z: 25 }, 2: { x: 40, z: -60 }, 3: { x: 90, z: 35 } };
+  const match = {
+    id: 'test', host: 'host',
+    sides: [
+      { index: 0, team: 1, site: 2, color: 'blue', members: [{ id: 'host', name: 'Host' }], bots: [] },
+      { index: 1, team: 2, site: 1, color: 'red', members: [], bots: [{ id: 'bot-a', site: 3, color: 'red', difficulty: 3 }] },
+    ],
+  };
+  const state = {};
+  const window = { __steppeMatchLaunch: { match, side: 0, isHost: true } };
+  vm.runInNewContext(`${client.slice(start, end)}; ensureLaunchFromWindow()`, {
+    state, window, buildSites: () => mapSites, localTeamForHostSide: index => index ? 'enemy' : 'player',
+    localName: () => 'Host', _diffStars: () => '★★★',
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(state.armyBases.map(b => [b.site.x, b.site.z]))), [
+    [40, -60], [90, 35],
+  ]);
+  assert.equal(state.armyBases[1].botTag, 'bot_bot-a');
 });
 
 test('lobby map preview places seats at the custom spawn points', () => {

@@ -6,7 +6,7 @@
   const panel = root.querySelector('.sm-panel');
   let sound = true, voices = true, alert = true;
   let autoUpdate = (() => { try { return localStorage.getItem('generals-auto-update-v1') !== 'false'; } catch { return true; } })();
-  const GAME_VERSION = '1.1.60';
+  const GAME_VERSION = '1.1.61';
   // Bot cap follows the map (the lobby is the source of truth via room.maxBots).
   // «Три рубежі» (3 місця): 1 гравець + до 2 ботів, кожен з власною базою.
   // Карта на 6 гравців дозволить до 5 ботів.
@@ -260,6 +260,15 @@
     stopLobbyAutoReconnect();
     if (lobbySocket) { const old = lobbySocket; lobbySocket = null; if(old.readyState===WebSocket.OPEN){old.send(JSON.stringify({type:'leave'}));forgetLobby();} old.close(); }
   }
+  function prepareBotsMapReload() {
+    try {
+      sessionStorage.setItem('steppe-map-sync', '1');
+      sessionStorage.setItem('steppe-map-mode', 'bots');
+      sessionStorage.setItem('steppe-resume-bots-after-map-reload', '1');
+      sessionStorage.removeItem('steppe-map-restart-at');
+    } catch {}
+    try { localStorage.setItem('generals-bots-map-priority', '1'); } catch {}
+  }
   function startMapPreview() {
     if (!ready || !lastRoom) return;
     const me = lastRoom.players.find(p => p.id === myPlayerId);
@@ -309,14 +318,14 @@
       const hasOldRoomMap = mapEditor && mapEditor.NET_KEY && localStorage.getItem(mapEditor.NET_KEY);
       if (hasOldRoomMap) {
         mapEditor.clearNet();
-        sessionStorage.removeItem('steppe-map-restart-at');
-        sessionStorage.setItem('steppe-map-sync', '1');
-        sessionStorage.setItem('steppe-map-mode', 'bots');
-        sessionStorage.setItem('steppe-resume-bots-after-map-reload', '1');
+        prepareBotsMapReload();
         const active = mapEditor.active ? mapEditor.active() : null;
         const result = mapEditor.ensureApplied ? mapEditor.ensureApplied(active ? active.doc : null) : 'same';
         if (result === 'reloaded') return;
         sessionStorage.removeItem('steppe-resume-bots-after-map-reload');
+        sessionStorage.removeItem('steppe-map-sync');
+        sessionStorage.removeItem('steppe-map-mode');
+        localStorage.removeItem('generals-bots-map-priority');
       }
     } catch {}
     window.__steppeLastMode = 'bots';
@@ -422,10 +431,13 @@
       const currentHash = (window.__steppeMapInfo && window.__steppeMapInfo.hash) || 'default';
       const targetHash = (after && after.hash) || 'default';
       if (!changed && currentHash === targetHash) return;
-      try {
-        sessionStorage.setItem('steppe-map-sync', '1');
-        sessionStorage.setItem('steppe-map-mode', vsBots ? 'bots' : (lobbyMode === 'internet' ? 'internet' : 'online'));
-      } catch {}
+      if (vsBots) prepareBotsMapReload();
+      else {
+        try {
+          sessionStorage.setItem('steppe-map-sync', '1');
+          sessionStorage.setItem('steppe-map-mode', lobbyMode === 'internet' ? 'internet' : 'online');
+        } catch {}
+      }
       if (statusEl) statusEl.textContent = `Обрано «${after ? after.name : 'стандартна'}». Перезапускаємо гру — кімната відновиться автоматично…`;
       setTimeout(() => { try { location.reload(); } catch {} }, 1200);
       return;
